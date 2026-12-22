@@ -20,6 +20,9 @@ Then open Claude Code and type:
 
 Or skip the command and say what you want: "make a launch video for my app".
 
+**Updates.** `/start` checks this repository first and updates the installed skills when they are behind, so you
+always run the latest version.
+
 The studio page opens by itself. Every message from Claude during a video ends with its link (`Studio: http://127.0.0.1:…`), and typing `/start` again reopens the video you were working on.
 
 **First run.** `/start` asks once before installing the tools it needs, and once whether you make videos for a
@@ -34,14 +37,16 @@ downloading reference videos are only offered when a video needs them.
 `/start` opens one local page that stays open for the whole video. You go through it in order:
 
 1. **Brief.** What the video is for, who it is for, the length and the format.
-2. **Brand, direction and music.** One approval. The direction, the music and the brand appear as they are ready,
-   so you can start reading while the rest finishes. If none of the tracks fits, describe the music you want and
+2. **Brand, direction and music.** One approval. The brand's colours, fonts and logo and three directions appear
+   within a minute or two, with music to pick from. If none of the tracks fits, describe the music you want and
    the studio searches for it.
-3. **Build.** Progress by step and by scene. The script is shown as a story and can be edited while the video
-   builds.
+3. **Build.** Progress by step (Storyboard, Building the pieces, Scenes, Claude's look, Preview) and by scene. The
+   storyboard shows every shot with the part of your site it uses. You can ask for script changes in words, and
+   add images to a shot with a line on what to do with them, any time before the final video.
 4. **Feedback.** A preview Claude has already reviewed and fixed once. Leave timeline comments on moments and
-   ranges. The Text tab changes on-screen words without Claude, within the length each text field allows. Notes
-   are applied in place and the new preview swaps in.
+   ranges, with images if you like: Claude places them or takes them as a reference, as your words say. The Text
+   tab changes on-screen words without Claude, within the length each text field allows. Notes are applied in
+   place and the new preview swaps in.
 5. **Final.** The finished files.
 
 Prefer the terminal? Say so and Claude asks the same questions in chat.
