@@ -7,7 +7,7 @@
 //           (render.mjs --segments, under the render lock), so the preview later finds them cached
 //   full    one still a second over the whole film, shot numbers burned in: the contact sheet (marks the check step)
 //   shots   three stills of the scenes a feedback note touched
-// full and shots also render three stills around every cut in range (a second "cuts" strip on the sheet) and print
+// full and shots also render two stills around every cut in range (a second "cuts" strip on the sheet) and print
 // each cut where only the background is on screen.
 // Stills of scenes go to out/stills/ (the page shows them as they come); the sheet is out/look-<kind>.jpg and
 // out/look.jpg (the latest look).
@@ -32,6 +32,28 @@ const HELP = `usage: look.mjs <project> <${KINDS.join('|')}> [--scenes 1,2] [--p
   three stills of --scenes. --plan prints what it would do (scenes, the render call, whether the bundle is reused).
   Prints "ok look: <kind>, N scenes, M stills, bundle reused|new -> out/look-<kind>.jpg".`;
 const SAY = { style: 'Claude is looking at the first frames of the film', mid: 'Claude is looking at the finished scenes', full: 'Claude is looking at the whole film, one frame a second', shots: 'Claude is looking again at the shots it changed' };
+
+/** How many looks a round may take. A look is a check, not a way of working: the author fixes in one pass and looks
+ *  once. First build: style and mid twice each at most, then after the whole-film look two more looks of any kind.
+ *  A round of notes: two looks. Counted per build (state.build.started), in out/.looks.json. */
+export const LOOK_LIMITS = { style: 2, mid: 2, after_full: 2, revision: 2 };
+/** -> { ok, why?, next } where next is the counter to save when the look runs. Pure, tested. */
+export function lookAllowed(kind, counter = {}, { round = '', revision = false } = {}) {
+  const c = counter.round === round ? { ...counter } : { round, style: 0, mid: 0, full: 0, after_full: 0, revision: 0 };
+  const no = (why) => ({ ok: false, why, next: c });
+  if (revision) {
+    if ((c.revision ?? 0) >= LOOK_LIMITS.revision) return no(`${LOOK_LIMITS.revision} looks in this round of notes`);
+    c.revision = (c.revision ?? 0) + 1;
+  } else if (c.full > 0) {
+    if (c.after_full >= LOOK_LIMITS.after_full) return no(`${LOOK_LIMITS.after_full} looks after the whole-film look`);
+    c.after_full += 1;
+  } else if (kind === 'full') c.full = 1;
+  else if (kind === 'style' || kind === 'mid') {
+    if (c[kind] >= LOOK_LIMITS[kind]) return no(`${LOOK_LIMITS[kind]} ${kind} looks`);
+    c[kind] += 1;
+  }
+  return { ok: true, next: c };
+}
 
 /** The scenes a look covers: --scenes, else the finished ones (compiled or rendered on the page), else every shot
  *  whose scene file exists; style takes only the first two of them. */
@@ -117,6 +139,16 @@ if (isMain(import.meta.url)) cli(async (argv) => {
   const warnings = (s2v.stdout + s2v.stderr).split('\n').filter((l) => /^warning: custom scene/.test(l));
   const plan = lookPlan(dir, kind, { scenes: a.scenes });
   if (a.plan) { console.log(JSON.stringify(plan)); return; }
+  // the look limit: refused looks render nothing and exit 0, so the author closes instead of trying again
+  const st = readState(dir);
+  const looksFile = path.join(dir, 'out', '.looks.json');
+  // a round of notes in a project whose state has no start time cannot be told from the next round: no limit there
+  const noClock = st.build?.kind === 'revision' && !st.build?.started;
+  const gate = noClock ? { ok: true, next: null } : lookAllowed(kind, readJson(looksFile, {}), { round: String(st.build?.started ?? st.build?.kind ?? ''), revision: st.build?.kind === 'revision' });
+  if (!gate.ok) {
+    console.log(`look: no more looks (${gate.why}). Nothing was rendered. Close now: finish your fixes, write review.json, and put anything you could not check in as an open note; the preview is checked again after it renders.`);
+    return;
+  }
   // notes the director left for the author since its last look (script changes asked for in words)
   const mt = (f) => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
   const notesFile = path.join(dir, 'notes-for-author.md');
@@ -125,6 +157,8 @@ if (isMain(import.meta.url)) cli(async (argv) => {
   try { emit(dir, 'build', 'progress', SAY[kind]); } catch {}
   const r = spawnSync(process.execPath, [path.join(KIT, 'scripts', 'render.mjs'), ...plan.render], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`look: the stills failed (${(r.stdout + r.stderr).split('\n').find((l) => /error/i.test(l)) ?? 'no output'})`);
+  // only a look that rendered counts against the limit
+  if (gate.next) { try { fs.mkdirSync(path.dirname(looksFile), { recursive: true }); fs.writeFileSync(looksFile, JSON.stringify(gate.next)); } catch {} }
   const video = readJson(path.join(dir, 'video.json'));
   let files, grid;
   if (kind === 'full') {

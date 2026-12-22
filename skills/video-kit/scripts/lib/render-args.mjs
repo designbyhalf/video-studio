@@ -31,7 +31,7 @@ export function cutFrames(video, { scenes = null } = {}) {
   const list = [...video.scenes].sort((a, b) => a.from - b.from);
   return list.flatMap((s, i) => {
     if (!i || (scenes && !scenes.has(String(s.id)) && !scenes.has(String(list[i - 1].id)))) return [];
-    return [['a', -6], ['b', -2], ['c', 2]].map(([k, d]) => {
+    return [['a', -4], ['c', 2]].map(([k, d]) => { // two stills a cut: just before it and just after
       const frame = Math.max(0, Math.min(video.duration - 1, s.from + d));
       return { frame, name: `cut-${s.id}-${k}`, shot: String(s.id), t: +(frame / fps).toFixed(2) };
     });

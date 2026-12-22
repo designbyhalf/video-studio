@@ -84,7 +84,9 @@ may use. None is an obligation.
    outgoing or the incoming subject is always on screen)**, **neighbouring shots with the same composition, or a run of shots with no real
    material in them** (compare against the storyboard). Make **all** your fixes in one pass, then look once at everything you changed, together
    (`look.mjs P shots --scenes <every id you changed>`). One more pass only if that look shows something broken. Never a
-   look per fix: the last run looked five times here and spent eight minutes on it.
+   look per fix. **The script enforces it:** after the whole-film look you have two more looks, and a third renders
+   nothing and tells you to close (style and mid: two each; a round of notes: two). Anything you could not check goes
+   into `review.json` as an open note.
 8. **Close:** write `P/review.json` as `{ "round": 1, "version": "author", "notes": [...] }` with one note per thing you
    saw and fixed (`"status": "fixed"`) or could not fix (`"status": "open"`, `"must_fix": true` if it matters), each
    with `t0`, `t1`, `shot` and one plain sentence; then `node KIT/scripts/events.mjs review P normalize`,

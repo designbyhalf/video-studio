@@ -102,10 +102,10 @@ test('a new build does not count the files left from the last one', () => {
 
 const video = { fps: 30, width: 1920, height: 1080, duration: 300, scenes: [{ id: 1, from: 0, dur: 100 }, { id: 2, from: 100, dur: 100 }, { id: 3, from: 200, dur: 100 }] };
 
-test('cut frames: 6 and 2 before and 2 after each cut, only those touching the looked-at shots', () => {
-  assert.deepEqual(cutFrames(video).map((c) => `${c.name}@${c.frame}`), ['cut-2-a@94', 'cut-2-b@98', 'cut-2-c@102', 'cut-3-a@194', 'cut-3-b@198', 'cut-3-c@202']);
+test('cut frames: 4 before and 2 after each cut, only those touching the looked-at shots', () => {
+  assert.deepEqual(cutFrames(video).map((c) => `${c.name}@${c.frame}`), ['cut-2-a@96', 'cut-2-c@102', 'cut-3-a@196', 'cut-3-c@202']);
   assert.deepEqual([...new Set(cutFrames(video, { scenes: new Set(['1']) }).map((c) => c.shot))], ['2']);
-  assert.equal(stillFrames(video, { at: ['cuts'], every: 1 }).filter((x) => x.name.startsWith('cut-')).length, 6);
+  assert.equal(stillFrames(video, { at: ['cuts'], every: 1 }).filter((x) => x.name.startsWith('cut-')).length, 4);
   assert.ok(!stillFrames(video, { every: 1 }).some((x) => x.name.startsWith('cut-')));
   assert.equal(stillPath('/p/out/stills', '/p/out', 'cut-2-a'), path.join('/p/out', 'look', 'cuts', 'cut-2-a.png'));
   assert.ok(checkRenderArgs(['/p', '--stills', '--every', '1', '--at', 'cuts'], { usage: 'u' }).args);
@@ -121,7 +121,7 @@ test('a still is empty when only the background is there, whatever the burned-in
   box(70, 40, 20, 12, 20);
   assert.equal(emptyStill(buf, { w: 14, h: 11 }), false);
   const cuts = cutFrames(video);
-  assert.deepEqual(emptyCutLines(cuts, (c) => c.shot === '3' && c.frame < 200), ['empty at the cut into shot 3 (6.47 s): only the background is on screen']);
+  assert.deepEqual(emptyCutLines(cuts, (c) => c.shot === '3' && c.frame < 200), ['empty at the cut into shot 3 (6.53 s): only the background is on screen']);
 });
 
 const steps = (d) => readState(d).build.steps.map((s) => `${s.id}:${s.status}`);
@@ -158,4 +158,19 @@ test('helpers wait and timing table', () => {
   assert.deepEqual(waitLines([{ id: 'a' }], true), ['requests: a', '{"id":"a"}']);
   const rows = tableRows([{ what: 'stage', id: 'build', ms: 9e5 }, { what: 'worker', id: 'w', ms: 5e5 }, { what: 'draft', id: 'script', ms: 58 }]);
   assert.deepEqual(rows.map((r) => [r.what, !!r.markOnly]), [['worker', false], ['stage', false], ['draft', true]]);
+});
+
+test('look limit: style and mid twice, two looks after the whole-film look, two per round of notes, a new build starts again', async () => {
+  const { lookAllowed } = await import('../look.mjs');
+  let c = {};
+  const go = (kind, o = { round: 'r1' }) => { const r = lookAllowed(kind, c, o); if (r.ok) c = r.next; return r.ok; };
+  assert.deepEqual([go('style'), go('style'), go('style')], [true, true, false]);
+  assert.deepEqual([go('mid'), go('full')], [true, true]);
+  assert.deepEqual([go('shots'), go('full'), go('shots'), go('style')], [true, true, false, false]);
+  assert.match(lookAllowed('shots', c, { round: 'r1' }).why, /2 looks after the whole-film look/);
+  assert.equal(go('style', { round: 'r2' }), true); // a new build
+  c = {};
+  const rev = { round: 'n1', revision: true };
+  assert.deepEqual([go('shots', rev), go('shots', rev), go('shots', rev)], [true, true, false]);
+  assert.equal(go('shots', { round: 'n2', revision: true }), true);
 });
