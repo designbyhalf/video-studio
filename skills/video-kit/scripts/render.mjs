@@ -28,9 +28,9 @@ import { hashDir, kitHashOf, bundleKey as bundleKeyOf, hasCustomCode, sha } from
 import { acquireRenderLock } from './lib/render-lock.mjs';
 import { readSettings } from './lib/settings.mjs';
 import { syncCustom } from '../remotion/custom-scenes.mjs';
-import { checkRenderArgs, stillFrames, clearStills } from './lib/render-args.mjs';
+import { checkRenderArgs, stillFrames, clearStills, stillPath } from './lib/render-args.mjs';
 
-const USAGE = 'usage: render.mjs <project> [--quality preview|final] [--scenes 3,4] [--ratio 16x9] [--fresh] [--frames a-b] [--no-bench] [--force] [--reason "why"] | [<project>] --warm | <project> --stills [--at start,mid,end,transitions | --every 1] [--scenes ids] [--dir out-subfolder] [--labels] [--video file.json] [--reason "why"] | <project> --segments 1,2 [--reason "why"]';
+const USAGE = 'usage: render.mjs <project> [--quality preview|final] [--scenes 3,4] [--ratio 16x9] [--fresh] [--frames a-b] [--no-bench] [--force] [--reason "why"] | [<project>] --warm | <project> --stills [--at start,mid,end,transitions,cuts | --every 1] [--scenes ids] [--dir out-subfolder] [--labels] [--video file.json] [--reason "why"] | <project> --segments 1,2 [--reason "why"]';
 const fail = (msg) => {
   console.log(`error: ${msg}`);
   process.exit(1);
@@ -300,10 +300,11 @@ async function main() {
     const only = args.scenes ? new Set(String(args.scenes).split(',').map((x) => x.trim())) : null;
     const frames = stillFrames(video, { at, scenes: only, every: args.every != null ? Number(args.every) : null });
     const dir = args.dir ? path.resolve(outDir, args.dir) : path.join(outDir, 'stills');
-    clearStills(dir, only);
+    clearStills(dir, only, outDir);
     const files = [];
     for (const { frame, name } of frames) {
-      const file = path.join(dir, `${name}.png`);
+      const file = stillPath(dir, outDir, name);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
       await R.renderStill({ composition: comp, serveUrl: serveDir, inputProps: video, frame, output: file, imageFormat: 'png', scale, overwrite: true, puppeteerInstance: browser, browserExecutable, logLevel: LOG });
       files.push(file);
     }

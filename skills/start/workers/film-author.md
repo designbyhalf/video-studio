@@ -78,7 +78,7 @@ may use. None is an obligation.
 6. **Look 2, at the midpoint** (about half the scenes done): `node KIT/scripts/look.mjs P mid`. Fix what is wrong in
    what you have before writing the rest. It also starts the finished scenes rendering in the background; a scene you
    change later simply renders again, so never hold back a fix for that.
-7. **Look 3, the whole film:** `node KIT/scripts/look.mjs P full` (one still a second, shot numbers on each). Read it
+7. **Look 3, the whole film:** `node KIT/scripts/look.mjs P full` (one still a second, shot numbers on each, and a second strip of stills around every cut). **Every line it prints as `empty at the cut into shot <n>` is fixed before you close**: keep the outgoing or the incoming subject on screen through the cut, then look at those shots again. Read it
    as a viewer: empty or flat stretches, tiny or crowded text, something off brand, a cut that does not join, a
    stretch that looks like a slideshow, **a frame that is empty or nearly empty at a cut (step through each cut: the
    outgoing or the incoming subject is always on screen)**, **neighbouring shots with the same composition, or a run of shots with no real

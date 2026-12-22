@@ -108,3 +108,16 @@ test("questions: ask writes an open question, the endpoint answers it, wait ques
   assert.equal(r.code, 0);
   assert.deepEqual(JSON.parse(r.out), { id: "q1", answer: "b", option: "b" });
 });
+
+test("while the video builds, the script wait says nothing on the page; the feedback wait still does", async () => {
+  const root = tmp();
+  const P = path.join(root, "Projects/demo");
+  fs.mkdirSync(P, { recursive: true });
+  fs.writeFileSync(path.join(P, "state.json"), JSON.stringify({ stage: "build" }));
+  answer(root, "script", { decision: "approve", edits: [] });
+  assert.equal((await runWait(root, "script", ["--timeout", "0.1"])).code, 0);
+  const events = () => { try { return fs.readFileSync(path.join(P, "events.jsonl"), "utf8"); } catch { return ""; } };
+  assert.doesNotMatch(events(), /script is ready/);
+  await runWait(root, "feedback", ["--timeout", "0.02"]);
+  assert.match(events(), /ready for your notes/);
+});

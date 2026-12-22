@@ -793,7 +793,9 @@ export async function wait({ root, project, page, timeoutMin = 30, fresh = false
   if (fresh) writeAtomic(seen, new Date().toISOString() + "\n");
   if (!exists(req)) {
     writeAtomic(req, new Date().toISOString() + "\n");
-    appendEvent(PROJECT, { step: page, kind: "wait", who: "user", msg: { brief: "Waiting for your brief", brand: "Ready for you to check", script: "The script is ready for you", feedback: "The preview is ready for your notes", final: "Your video is ready" }[page] });
+    // While the video builds the script is already on the Build page: the script wait says nothing then.
+    const stage = (() => { try { return JSON.parse(fs.readFileSync(path.join(PROJECT, "state.json"), "utf8")).stage; } catch { return null; } })();
+    if (!(page === "script" && ["build", "feedback", "final"].includes(stage))) appendEvent(PROJECT, { step: page, kind: "wait", who: "user", msg: { brief: "Waiting for your brief", brand: "Ready for you to check", script: "The script is ready for you", feedback: "The preview is ready for your notes", final: "Your video is ready" }[page] });
   }
   const asked = mtime(seen);
   const disc = (() => { try { return JSON.parse(fs.readFileSync(path.join(PROJECT, ".studio.json"), "utf8")); } catch { return null; } })();

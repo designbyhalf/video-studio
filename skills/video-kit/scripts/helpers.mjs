@@ -7,8 +7,9 @@
 //   the same id is refused, so a helper never runs twice. The helper runs `done <id>` (or `--failed "why"`) last.
 //   Statuses are appended to P/logs/helpers.jsonl, so the author and the director never write the same file.
 //   list   every request with its status: pending, started, done, failed (the author checks it at each look)
-//   wait   blocks until a request nobody has started exists (prints them, one JSON per line, exit 0), the author is
-//          finished (exit 3) or --timeout minutes pass (exit 2: run it again)
+//   wait   blocks until a request nobody has started exists (first line "requests: <ids>", then one JSON per line,
+//          exit 0), the author is finished (first line "done: the author is finished", exit 0) or --timeout minutes
+//          pass (exit 2: run it again)
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs, readJson, cli } from './lib/json.mjs';
@@ -19,8 +20,9 @@ import { withLock } from './lib/events.mjs';
 
 const HELP = `usage: helpers.mjs <project> list | wait [--timeout 30] | start <id> [--model sonnet] | done <id> [--failed "why"]
   list: "ok helpers: 3 requests: pricing-card done, logo-row started, store-4x5 pending"
-  wait: prints each request nobody has started (JSON lines) and exits 0; exit 3 once the author's check step is done
-  or active; exit 2 after --timeout minutes (default 30).`;
+  wait: exit 0 with first line "requests: <ids>" then each request nobody has started (JSON lines), or with first
+  line "done: the author is finished" once the author's check step is done or active; exit 2 after --timeout minutes
+  (default 30).`;
 
 const log = (dir) => path.join(dir, 'logs', 'helpers.jsonl');
 export const requests = (dir) => (readJson(path.join(dir, 'helpers.json'), {}).requests ?? []).filter((r) => r?.id);
@@ -43,6 +45,11 @@ export function setStatus(dir, id, status, extra = {}) {
   if (status === 'started') mark(dir, 'helper', id, 'start', extra.model ? { model: extra.model } : {});
   else mark(dir, 'helper', id, 'end', status === 'failed' ? { error: true } : {});
 }
+/** What `wait` prints (exit 0) when there is something to say, else null: keep waiting. Pure. */
+export function waitLines(todo, finished) {
+  if (todo.length) return [`requests: ${todo.map((r) => r.id).join(', ')}`, ...todo.map((r) => JSON.stringify(r))];
+  return finished ? ['done: the author is finished'] : null;
+}
 /** Requests nobody has started yet. */
 export const unstarted = (dir) => { const st = statuses(dir); return requests(dir).filter((r) => !st[r.id]); };
 const authorFinished = (dir) => (readState(dir).build?.steps ?? []).some((s) => s.id === 'check' && s.status !== 'pending');
@@ -64,9 +71,8 @@ if (isMain(import.meta.url)) cli(async (argv) => {
   } else if (cmd === 'wait') {
     const until = Date.now() + (Number(a.timeout) || 30) * 60e3;
     for (;;) {
-      const todo = unstarted(dir);
-      if (todo.length) { for (const r of todo) console.log(JSON.stringify(r)); return; }
-      if (authorFinished(dir)) { console.log('ok helpers: the author is finished'); process.exit(3); }
+      const lines = waitLines(unstarted(dir), authorFinished(dir));
+      if (lines) { console.log(lines.join('\n')); return; }
       if (Date.now() > until) { console.log('ok helpers: nothing yet (timed out; run it again)'); process.exit(2); }
       await new Promise((r) => setTimeout(r, 5000));
     }

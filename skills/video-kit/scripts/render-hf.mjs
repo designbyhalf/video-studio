@@ -17,7 +17,7 @@ import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { kitDir, projectDir, ensureDir } from './lib/paths.mjs';
 import { readJson, writeJson } from './lib/json.mjs';
-import { checkRenderArgs, stillFrames, clearStills } from './lib/render-args.mjs';
+import { checkRenderArgs, stillFrames, clearStills, stillPath } from './lib/render-args.mjs';
 import { run as ffrun, probe, ffmpegPath, runAac } from './lib/ffmpeg.mjs';
 import { emit } from './lib/events.mjs';
 import { scriptTimer } from './lib/timing.mjs';
@@ -123,7 +123,7 @@ async function main() {
     const only = args.scenes ? new Set(String(args.scenes).split(',').map((x) => x.trim())) : null;
     const frames = stillFrames(video, { at, scenes: only, every: args.every != null ? Number(args.every) : null });
     const dir = path.join(outDir, 'stills');
-    clearStills(dir, only);
+    clearStills(dir, only, outDir);
     const files = [];
     if (frames.length) {
       const times = frames.map((f) => +(f.frame / fps).toFixed(3));
@@ -137,7 +137,8 @@ async function main() {
       frames.forEach((f, i) => {
         const hit = shots.find((x) => Math.abs(parseFloat(x.slice(3)) - times[i]) < 0.002);
         if (!hit) return;
-        const file = path.join(dir, `${f.name}.png`);
+        const file = stillPath(dir, outDir, f.name);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.copyFileSync(path.join(dir, hit), file);
         files.push(file);
       });

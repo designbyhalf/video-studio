@@ -6,7 +6,7 @@ import path from 'node:path';
 import { parseArgs, cli } from './lib/json.mjs';
 import { emit, start, end, readEvents } from './lib/events.mjs';
 import { isMain, projectDir } from './lib/paths.mjs';
-import { setStage, buildStart, buildStep, buildScene, buildScenes, setKeys, reviewMark, reviewNormalize, reviewSkip, readState, assertNoOpenWork, openWork, setMusicSearch, setScriptRequest } from './lib/state.mjs';
+import { setStage, buildStart, buildStep, buildScene, buildScenes, setKeys, reviewMark, reviewNormalize, reviewSkip, readState, assertNoOpenWork, openWork, setMusicSearch, setScriptRequest, syncScenesFromFiles } from './lib/state.mjs';
 import { mark, readTiming } from './lib/timing.mjs';
 
 export { emit, start, end, readEvents, setStage, buildStart, buildStep, buildScene, buildScenes, setKeys, reviewMark, readState, openWork };
@@ -44,7 +44,9 @@ const HELP = `usage:
   events.mjs heartbeat <project> [--quiet 60] [--watch [--grace 120]]   while scenes are being written or a build step is
                   active and the page has been silent for --quiet s, emit "Still writing scene 3 (1 min 20 s)" or the
                   active step ("Still writing the scenes (2 min 5 s)"); --watch repeats every 15 s until the
-                  build is over (every step done) or nothing is at work, 60 min at most
+                  build is over (every step done) or nothing is at work, 60 min at most.
+                  Each tick also reads custom/scenes/: a file that appears marks its scene writing, one left alone
+                  20 s (with a newer scene file, or after a look) marks it done; nobody has to report it
   review.json:
   events.mjs review <project> <fixed|open> <ids,comma | must | all>   set note statuses
   events.mjs review <project> skip --why "..."     the look could not run: round 1 with one open note saying why (so the build can finish)
@@ -63,6 +65,7 @@ export function activeStep(project) {
 /** When scenes are being written (or fixed), or a build step is active, and the page has heard nothing for `quiet`
  *  seconds, say what is still at work. Returns the message emitted, or null. */
 export function heartbeat(project, quiet = 60) {
+  try { syncScenesFromFiles(project); } catch {} // progress comes from the scene files, reported or not
   const open = openWork(project);
   const step = open.length ? null : activeStep(project);
   if (!open.length && !step) return null;

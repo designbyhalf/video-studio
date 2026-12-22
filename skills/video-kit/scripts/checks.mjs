@@ -62,9 +62,21 @@ export function frameStats(buf, off = 0) {
   const sd = (s, ss) => Math.sqrt(Math.max(0, ss / n - (s / n) ** 2));
   return { mean: sy / n, sdY: sd(sy, syy), sdC: Math.max(sd(sb, sbb), sd(sr, srr)) };
 }
+const uniform = (s) => s.sdY < 2.5 && s.sdC < 2.5;
+/** Is this still only a background (any one colour, black too)? `buf`: rgb24 EWxEH, as ffmpeg scales it. `mask`
+ *  { w, h }: a top-left box to ignore (the burned-in shot number), painted over with the pixel to its right. */
+export function emptyStill(buf, mask) {
+  const b = Buffer.from(buf);
+  if (mask) for (let y = 0; y < Math.min(mask.h, EH); y++) {
+    const from = 3 * (y * EW + Math.min(mask.w, EW - 1));
+    for (let x = 0; x < Math.min(mask.w, EW); x++) b.copy(b, 3 * (y * EW + x), from, from + 3);
+  }
+  return uniform(frameStats(b));
+}
+/** emptyStill for an image file. */
+export const emptyStillFile = (file, mask) => emptyStill(run(['-i', file, '-vf', `scale=${EW}:${EH}`, '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], { buffer: true }), mask);
 /** Runs of true-black and empty frames from per-frame stats. Empty = nearly uniform in any colour but not black. */
 export function findRuns(stats, fps, duration, { edge = 0.5, minEmpty = 0.15 } = {}) {
-  const uniform = (s) => s.sdY < 2.5 && s.sdC < 2.5;
   const out = [];
   const scan = (kind, test, minLen, clip) => {
     let i = 0;

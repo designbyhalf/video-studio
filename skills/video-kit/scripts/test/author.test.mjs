@@ -96,7 +96,7 @@ test('look: one render call with a reason; the bundle is reused while custom/ is
     const after = JSON.parse(sh(env, 'look.mjs', d, 'full', '--plan').stdout);
     assert.equal(after.bundle, 'new');
     assert.notEqual(after.key, plan.key);
-    assert.deepEqual(after.render.slice(1), ['--stills', '--every', '1', '--dir', path.join('look', 'full'), '--labels', '--reason', 'look: full']);
+    assert.deepEqual(after.render.slice(1), ['--stills', '--every', '1', '--at', 'cuts', '--dir', path.join('look', 'full'), '--labels', '--reason', 'look: full']);
     assert.equal(bundleKey(path.join(KIT, 'remotion'), path.join(d, 'custom')), after.key);
     assert.equal(hashDir(path.join(d, 'nope')), hashDir(path.join(d, 'nope2')), 'a missing folder hashes the same');
     // a scene with no file and nothing finished: nothing to look at
@@ -185,7 +185,9 @@ test('helpers: requests from the author, started by whoever can, done by the hel
     fs.writeFileSync(path.join(d, 'helpers.json'), JSON.stringify({ requests: [{ id: 'pricing-card', brief: 'rebuild refs/source/pricing as PricingCard.tsx', writes: ['custom/pricing-card.tsx'] }, { id: 'store-4x5', brief: 're-layout' }] }));
     const w = sh({}, 'helpers.mjs', d, 'wait', '--timeout', '0.01');
     assert.equal(w.status, 0);
-    assert.deepEqual(w.stdout.trim().split('\n').map((l) => JSON.parse(l).id), ['pricing-card', 'store-4x5']);
+    const [first, ...rest] = w.stdout.trim().split('\n');
+    assert.equal(first, 'requests: pricing-card, store-4x5');
+    assert.deepEqual(rest.map((l) => JSON.parse(l).id), ['pricing-card', 'store-4x5']);
     assert.match(sh({}, 'helpers.mjs', d, 'start', 'pricing-card', '--model', 'sonnet').stdout, /^ok helpers: pricing-card started/);
     assert.match(sh({}, 'helpers.mjs', d, 'start', 'pricing-card').stdout, /^error: helper "pricing-card" already started/, 'the author and the director never both start one');
     sh({}, 'helpers.mjs', d, 'start', 'store-4x5');
@@ -195,7 +197,9 @@ test('helpers: requests from the author, started by whoever can, done by the hel
     assert.equal(sh({}, 'helpers.mjs', d, 'wait', '--timeout', '0.001').status, 2, 'nothing new: times out');
     assert.match(sh({}, 'helpers.mjs', d, 'done', 'nope').stdout, /^error: no helper request "nope"/);
     sh({}, 'events.mjs', 'build', d, 'check', 'active');
-    assert.equal(sh({}, 'helpers.mjs', d, 'wait').status, 3, 'the author is finished: the waiter ends');
+    const end = sh({}, 'helpers.mjs', d, 'wait');
+    assert.equal(end.status, 0, 'the author is finished: not a failure');
+    assert.equal(end.stdout.split('\n')[0], 'done: the author is finished');
     const t = fs.readFileSync(path.join(d, 'logs', 'timing.jsonl'), 'utf8');
     assert.match(t, /"what":"helper","id":"pricing-card","phase":"start","model":"sonnet"/);
   } finally { rm(d); }

@@ -7,6 +7,8 @@
 //           (render.mjs --segments, under the render lock), so the preview later finds them cached
 //   full    one still a second over the whole film, shot numbers burned in: the contact sheet (marks the check step)
 //   shots   three stills of the scenes a feedback note touched
+// full and shots also render three stills around every cut in range (a second "cuts" strip on the sheet) and print
+// each cut where only the background is on screen.
 // Stills of scenes go to out/stills/ (the page shows them as they come); the sheet is out/look-<kind>.jpg and
 // out/look.jpg (the latest look).
 import fs from 'node:fs';
@@ -20,6 +22,8 @@ import { emit } from './lib/events.mjs';
 import { buildStep, readState } from './lib/state.mjs';
 import { bundleKey, bundleReady } from './lib/bundle.mjs';
 import { dailiesGrid, dailiesOrder } from './dailies.mjs';
+import { emptyStillFile } from './checks.mjs';
+import { cutFrames } from './lib/render-args.mjs';
 
 const KINDS = ['style', 'mid', 'full', 'shots'];
 const HELP = `usage: look.mjs <project> <${KINDS.join('|')}> [--scenes 1,2] [--plan] [--no-prerender]
@@ -34,7 +38,8 @@ const SAY = { style: 'Claude is looking at the first frames of the film', mid: '
 export function lookScenes(dir, kind, given) {
   const shots = readJson(path.join(dir, 'shots.json'), {}).shots ?? [];
   if (given) return String(given).split(',').map((x) => x.trim()).filter(Boolean);
-  const done = new Set((readState(dir).build?.scenes ?? []).filter((x) => ['compiled', 'rendered'].includes(x.status)).map((x) => String(x.id)));
+  // (a scene only seen in its file may not compile: it counts below, by its file, when nothing is checked yet)
+  const done = new Set((readState(dir).build?.scenes ?? []).filter((x) => x.by !== 'files' && ['compiled', 'rendered'].includes(x.status)).map((x) => String(x.id)));
   let ids = shots.filter((s) => done.has(String(s.id))).map((s) => String(s.id));
   if (!ids.length) ids = shots.filter((s) => ['.tsx', '.ts', '.jsx', '.js'].some((e) => fs.existsSync(path.join(dir, 'custom', 'scenes', `${s.scene}${e}`)))).map((s) => String(s.id));
   return kind === 'style' ? ids.slice(0, 2) : ids;
@@ -46,8 +51,8 @@ export function lookPlan(dir, kind, { scenes } = {}) {
   const ids = kind === 'full' ? [] : lookScenes(dir, kind, scenes);
   if (kind !== 'full' && !ids.length) throw new Error('look: no finished scene to look at yet (check-scene.mjs marks a scene finished)');
   const render = kind === 'full'
-    ? [dir, '--stills', '--every', '1', '--dir', path.join('look', 'full'), '--labels', '--reason', 'look: full']
-    : [dir, '--stills', '--at', 'start,mid,end', '--scenes', ids.join(','), '--labels', '--reason', `look: ${kind}`];
+    ? [dir, '--stills', '--every', '1', '--at', 'cuts', '--dir', path.join('look', 'full'), '--labels', '--reason', 'look: full']
+    : [dir, '--stills', '--at', kind === 'shots' ? 'start,mid,end,cuts' : 'start,mid,end', '--scenes', ids.join(','), '--labels', '--reason', `look: ${kind}`];
   const key = bundleKey(path.join(kitDir(), 'remotion'), path.join(dir, 'custom'));
   return { kind, scenes: ids, render, sheet: path.join(dir, 'out', `look-${kind}.jpg`), bundle: bundleReady(studioHome(), key) ? 'reused' : 'new', key };
 }
@@ -60,6 +65,38 @@ function tile(files, out, { cols, rows, cellW, cellH }) {
     ffrun(['-start_number', '1', '-i', path.join(tmp, 'l-%04d.png'), '-vf', `scale=${cellW}:${cellH},tile=${cols}x${rows}:padding=6:margin=6:color=white`, '-frames:v', '1', '-q:v', '3', out]);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
+/** The cuts strip's title, drawn with boxes (no font needed): "CUTS" in 5x7 blocks. */
+const GLYPHS = { C: ['01111', '10000', '10000', '10000', '10000', '10000', '01111'], U: ['10001', '10001', '10001', '10001', '10001', '10001', '01110'],
+  T: ['11111', '00100', '00100', '00100', '00100', '00100', '00100'], S: ['01111', '10000', '10000', '01110', '00001', '00001', '11110'] };
+const titleBoxes = (word, u) => [...word].flatMap((ch, i) => GLYPHS[ch].flatMap((row, y) => [...row].flatMap((bit, x) => (bit === '1' ? [`drawbox=x=${10 + (i * 6 + x) * u}:y=${u * 2 + y * u}:w=${u}:h=${u}:color=black:t=fill`] : []))));
+
+/** Put a second, titled strip of the cut stills (three per cut: 6 and 2 frames before, 2 after) under the sheet. */
+function addCutStrip(sheet, files, grid) {
+  const cols = Math.max(3, grid.cols - (grid.cols % 3));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vk-cuts-'));
+  try {
+    const strip = path.join(tmp, 'strip.png'), out = path.join(tmp, 'out.jpg');
+    tile(files, strip, { ...grid, cols, rows: Math.ceil(files.length / cols) });
+    const W = grid.cols * grid.cellW + 6 * (grid.cols - 1) + 12;
+    const u = 5, head = u * 11;
+    ffrun(['-i', sheet, '-i', strip, '-filter_complex', `[1:v]scale=${W}:-2,pad=${W}:ih+${head}:0:${head}:white,${titleBoxes('CUTS', u).join(',')},format=yuvj420p[s];[0:v]format=yuvj420p[m];[m][s]vstack`, '-frames:v', '1', '-q:v', '3', out]);
+    fs.copyFileSync(out, sheet);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
+/** The empty cuts among the rendered cut stills: one line per cut, at the first empty still. */
+export function emptyCutLines(cuts, isEmpty) {
+  const lines = new Map();
+  for (const c of cuts) if (!lines.has(c.shot) && isEmpty(c)) lines.set(c.shot, `empty at the cut into shot ${c.shot} (${c.t} s): only the background is on screen`);
+  return [...lines.values()];
+}
+
+/** The box the burned-in shot number covers (Video.tsx ShotLabel), in the 160x90 the emptiness test reads. */
+const labelMask = (video, id) => {
+  const px = Math.round(video.height * 0.06);
+  return { w: Math.ceil((px * (1 + 0.62 * String(id).length) * 160) / video.width) + 1, h: Math.ceil((px * 1.7 * 90) / video.height) + 1 };
+};
+
 /** The contact sheet's grid for n stills of a w x h film. */
 export function contactGrid(n, w, h) {
   const cols = h > w ? (n > 24 ? 10 : 8) : n > 48 ? 8 : n > 20 ? 6 : 4;
@@ -103,6 +140,17 @@ if (isMain(import.meta.url)) cli(async (argv) => {
   }
   if (!files.length) throw new Error('look: no stills came back');
   tile(files, plan.sheet, grid);
+  let cutReport = null, missing = 0;
+  if (kind === 'full' || kind === 'shots') {
+    const at = (c) => path.join(dir, 'out', 'look', 'cuts', `${c.name}.png`);
+    const wanted = cutFrames(video, { scenes: kind === 'shots' ? new Set(plan.scenes) : null });
+    const cuts = wanted.filter((c) => fs.existsSync(at(c)));
+    missing = wanted.length - cuts.length;
+    if (cuts.length) addCutStrip(plan.sheet, cuts.map(at), grid);
+    // the shot on screen at a still's frame is the one its burned-in number names
+    const shown = (f) => [...video.scenes].sort((a, b) => b.from - a.from).find((s) => f >= s.from)?.id ?? '';
+    cutReport = emptyCutLines(cuts, (c) => emptyStillFile(at(c), labelMask(video, shown(c.frame))));
+  }
   fs.copyFileSync(plan.sheet, path.join(dir, 'out', 'look.jpg'));
   let pre = '';
   if (kind === 'mid' && !a['no-prerender'] && readJson(path.join(dir, 'shots.json'), {}).shots?.length) {
@@ -115,6 +163,12 @@ if (isMain(import.meta.url)) cli(async (argv) => {
     pre = `; pre-rendering scenes ${plan.scenes.join(',')} in the background`;
   }
   console.log(`ok look: ${kind}, ${kind === 'full' ? `${files.length} s of film` : `${plan.scenes.length} scene${plan.scenes.length === 1 ? '' : 's'}`}, ${files.length} stills, bundle ${plan.bundle}${pre} -> ${plan.sheet}`);
+  if (cutReport) {
+    for (const l of cutReport) console.log(l);
+    if (missing) console.log(`look: ${missing} cut stills did not render, those cuts are not checked`);
+    if (cutReport.length) console.log(`look: ${cutReport.length} empty cut${cutReport.length === 1 ? '' : 's'}`);
+    else if (!missing) console.log('look: cuts ok');
+  }
   for (const w of warnings) console.log(w);
   if (newNotes) console.log(`notes from the director: ${notesFile}`);
   const hs = (readJson(path.join(dir, 'helpers.json'), {}).requests ?? []).length;

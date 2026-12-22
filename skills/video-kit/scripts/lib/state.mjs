@@ -88,6 +88,7 @@ export function buildStart(project, kind = 'first', steps, scenes) {
   mark(project, 'build', `${kind}`, 'start');
   return update(project, (state) => {
     state.build = fresh(kind, ids);
+    state.build.started = new Date().toISOString(); // scene files older than this are not this build's work
     if (scenes?.length) state.build.scenes = scenes.map((x) => ({ id: String(x.id), label: x.label ?? `Scene ${x.id}`, status: 'pending', pct: 0 }));
   });
 }
@@ -121,7 +122,7 @@ export function buildScenes(project, scenes) {
   return update(project, (state) => {
     if (!state.build?.steps?.length) state.build = fresh('first', STEPS.map((s) => s.id));
     const old = new Map((state.build.scenes ?? []).map((x) => [String(x.id), x]));
-    state.build.scenes = scenes.map((x) => ({ id: String(x.id), label: x.label ?? old.get(String(x.id))?.label ?? `Scene ${x.id}`, status: old.get(String(x.id))?.status ?? 'pending', pct: old.get(String(x.id))?.pct ?? 0 }));
+    state.build.scenes = scenes.map((x) => ({ ...old.get(String(x.id)), id: String(x.id), label: x.label ?? old.get(String(x.id))?.label ?? `Scene ${x.id}`, status: old.get(String(x.id))?.status ?? 'pending', pct: old.get(String(x.id))?.pct ?? 0 }));
     settle(state.build);
   });
 }
@@ -129,22 +130,31 @@ export function buildScenes(project, scenes) {
 /** One scene's status: pending | reading | writing | compiled | rendered (pct 0, 25, 70, 90, 100). Workers call it. */
 export function buildScene(project, id, status, { label, model } = {}) {
   if (!(status in SCENE_PCT)) throw new Error(`bad scene status "${status}" (use ${Object.keys(SCENE_PCT).join(', ')})`);
-  let was, fix = false;
+  let was, fix = false, fileEnd = false;
   const out = update(project, (state) => {
     if (!state.build?.steps?.length) state.build = fresh('first', STEPS.map((s) => s.id));
     const list = (state.build.scenes ??= []);
     let sc = list.find((x) => x.id === String(id));
     if (!sc) list.push((sc = { id: String(id), label: label ?? `Scene ${id}`, status: 'pending', pct: 0 }));
-    was = sc.status;
+    // by "files": the page's status came from the scene file (sceneFiles), not from the author. `said` is what the
+    // author itself last reported, so a late "writing" neither lowers the scene nor counts as a fix.
+    const byFiles = sc.by === 'files';
+    was = byFiles ? sc.said ?? 'pending' : sc.status;
     // a scene that was already compiled and is being written again is a fix: logged apart, so it is not a repeat
     if ((status === 'reading' || status === 'writing') && (was === 'compiled' || was === 'rendered')) sc.fixing = true;
     fix = !!sc.fixing || state.build.kind === 'revision'; // a revision's scene work is a fix, not a second first build
     if (status === 'compiled') delete sc.fixing;
     if (label) sc.label = label;
-    sc.status = status;
-    sc.pct = SCENE_PCT[status];
+    const behind = byFiles && SCENE_PCT[status] < sc.pct;
+    if (byFiles && (status === 'reading' || status === 'writing')) sc.said = status;
+    else {
+      fileEnd = byFiles && sc.status === 'writing'; // the files' own start is still open
+      delete sc.by; delete sc.said;
+    }
+    if (!behind) { sc.status = status; sc.pct = SCENE_PCT[status]; }
     settle(state.build);
   });
+  if (fileEnd) mark(project, 'scene-file', id, 'end');
   const what = fix ? 'fix' : 'scene';
   if ((status === 'reading' && was !== 'reading') || (status === 'writing' && was !== 'reading' && was !== 'writing')) mark(project, what, id, 'start', model ? { model: String(model) } : {});
   else if (status === 'compiled' && (was === 'reading' || was === 'writing')) mark(project, what, id, 'end');
@@ -152,6 +162,72 @@ export function buildScene(project, id, status, { label, model } = {}) {
   const steps = out.build?.steps ?? [];
   if ((status === 'reading' || status === 'writing') && !steps.some((s) => s.id === 'board' || s.id === 'kit') && steps.find((s) => s.id === 'scenes')?.status === 'pending') return buildStep(project, 'scenes', 'active', { model });
   return out;
+}
+
+/** How long a scene file must rest before it counts as written. */
+export const SETTLE_MS = 20000;
+/** Scene progress read off the files, so it does not depend on the author reporting. Pure.
+ *  scenes: build.scenes; files: { <scene id>: { mtime, size } }; looked: true once the author's check step ran,
+ *  or the time (ms) of the last look sheet. Only ever moves forward: a file that exists is "writing"; one that has
+ *  rested SETTLE_MS while a newer scene file exists (or a look has seen it) is "compiled" (the page's Done).
+ *  Files from before `since` and scenes being fixed are left alone. -> [{ id, to }] */
+export function sceneStatesFromFiles(scenes = [], files = {}, { now = Date.now(), since = 0, looked = false } = {}) {
+  const live = Object.entries(files).filter(([, f]) => f.size > 0 && f.mtime >= since);
+  const newest = Math.max(0, ...live.map(([, f]) => f.mtime));
+  const out = [];
+  for (const sc of scenes) {
+    const f = live.find(([id]) => id === String(sc.id))?.[1];
+    if (!f || sc.fixing || SCENE_PCT[sc.status] >= SCENE_PCT.compiled) continue;
+    const seen = looked === true || (typeof looked === 'number' && looked > f.mtime);
+    if (now - f.mtime >= SETTLE_MS && (newest > f.mtime || seen)) out.push({ id: String(sc.id), to: 'compiled' });
+    else if (sc.status !== 'writing' || sc.by !== 'files') out.push({ id: String(sc.id), to: 'writing' });
+  }
+  return out;
+}
+
+/** Look at P/custom/scenes and move build.scenes along (the heartbeat calls it each tick). state.json is written only
+ *  when something changed. Timing: `scene-file <id>` start when first seen, end when settled; openWork ignores these,
+ *  so only the author's own marks ever hold back a render. -> the changes */
+export function syncScenesFromFiles(project, { now = Date.now() } = {}) {
+  const dir = projectDir(project);
+  const read = () => {
+    const state = readState(project);
+    const build = state.build;
+    if (!build?.scenes?.length || build.steps?.find((s) => s.id === 'scenes')?.status === 'done') return null;
+    const files = {};
+    for (const shot of readJson(path.join(dir, 'shots.json'), {}).shots ?? []) {
+      for (const e of ['.tsx', '.ts', '.jsx', '.js']) {
+        try { const s = fs.statSync(path.join(dir, 'custom', 'scenes', `${shot.scene}${e}`)); files[String(shot.id)] = { mtime: s.mtimeMs, birth: s.birthtimeMs, size: s.size }; break; } catch {}
+      }
+    }
+    let looked = build.steps.some((s) => s.id === 'check' && s.status !== 'pending');
+    if (!looked) try { looked = fs.statSync(path.join(dir, 'out', 'look.jpg')).mtimeMs; } catch {}
+    // when each file appeared: the scene's real start, however late the heartbeat first saw it
+    const born = Object.fromEntries(Object.entries(files).map(([id, f]) => [id, new Date(f.birth > 0 && f.birth < f.mtime ? f.birth : f.mtime).toISOString()]));
+    return { born, changes: sceneStatesFromFiles(build.scenes, files, { now, looked, since: Date.parse(build.started) || 0 }) };
+  };
+  if (!read()?.changes.length) return [];
+  let changes = [];
+  let born = {};
+  const out = update(project, (state) => {
+    changes = read()?.changes ?? [];
+    born = read()?.born ?? {};
+    for (const c of changes) {
+      const sc = state.build.scenes.find((x) => String(x.id) === c.id);
+      c.first = sc.by !== 'files';
+      if (c.first) { sc.said = sc.status === 'pending' ? undefined : sc.status; sc.by = 'files'; }
+      sc.status = c.to;
+      sc.pct = SCENE_PCT[c.to];
+    }
+    settle(state.build);
+  });
+  for (const c of changes) {
+    if (c.first) mark(project, 'scene-file', c.id, 'start', { ts: born[c.id] });
+    if (c.to === 'compiled') mark(project, 'scene-file', c.id, 'end');
+  }
+  const steps = out.build.steps;
+  if (changes.length && !steps.some((s) => s.id === 'board' || s.id === 'kit') && steps.find((s) => s.id === 'scenes')?.status === 'pending') buildStep(project, 'scenes', 'active');
+  return changes;
 }
 
 /** render.mjs reports its progress here: pct of the step that is rendering (cut, fixes or preview), and scenes rendered. */

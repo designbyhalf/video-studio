@@ -49,9 +49,10 @@ export function progressPanel({ stills = false, build = false, video: extVideo =
     list.forEach((c, i) => {
       const li = sceneGrid.children[i];
       if (!sceneCreep.has(c.id)) sceneCreep.set(c.id, creeper());
-      // A scene nobody has started yet stays at 0; one under way creeps toward its next stage.
-      const v = c.pct >= 100 ? 100 : c.status === "waiting" || c.status === "pending" ? c.pct : sceneCreep.get(c.id).next(c.pct, sceneBoundary(c.pct), expectedSeconds("scene") / 2, elapsed, bp.key);
-      li.classList.toggle("is-done", c.pct >= 100);
+      // A scene nobody has started yet stays at 0; one under way creeps toward its next stage. A written one is done.
+      const done = c.pct >= 100 || c.status === "compiled" || c.status === "rendered";
+      const v = done ? 100 : c.status === "waiting" || c.status === "pending" ? c.pct : sceneCreep.get(c.id).next(c.pct, sceneBoundary(c.pct), expectedSeconds("scene") / 2, elapsed, bp.key);
+      li.classList.toggle("is-done", done);
       li.classList.toggle("is-idle", v <= 0);
       // A scene nobody has started says so in words; a row of 0% reads as a stuck build.
       li.querySelector(".scene-pct").textContent = v < 1 ? "Next up" : v >= 100 ? "Done" : `${Math.floor(v)}%`;
