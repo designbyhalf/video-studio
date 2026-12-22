@@ -7,12 +7,31 @@ import type { BrandJson } from "./brand";
 
 export const src = (p?: string) => (!p ? "" : /^(https?:|data:|blob:)/.test(p) ? p : staticFile(p.replace(/^public\//, "")));
 
+const WEIGHT_NAMES: [RegExp, number][] = [[/thin|hairline/i, 100], [/extra-?light|ultra-?light/i, 200], [/light/i, 300], [/semi-?bold|demi-?bold/i, 600], [/extra-?bold|ultra-?bold/i, 800], [/black|heavy/i, 900], [/bold/i, 700], [/medium/i, 500], [/regular|normal|book|roman/i, 400]];
+/** The weight a font file holds: the kit's own number when given, else read from its name ("-Extrabold" is 800), else 400. */
+export function fontWeightOf(file: string, given?: number): number {
+  if (given && given >= 1 && given <= 1000) return given;
+  const name = file.split("/").pop() ?? file;
+  const num = /(?:^|[-_ ])([1-9]00)(?:[-_ .]|$)/.exec(name);
+  if (num) return Number(num[1]);
+  for (const [re, w] of WEIGHT_NAMES) if (re.test(name)) return w;
+  return 400;
+}
+
 let fontsPromise: Promise<void> | null = null;
 export function loadFonts(brand: BrandJson) {
   if (fontsPromise) return fontsPromise;
   const jobs: Promise<unknown>[] = [];
   for (const f of brand.fonts ?? []) {
-    if (f.file) {
+    const files: string[] = Array.isArray((f as { files?: string[] }).files) ? ((f as { files?: string[] }).files as string[]).filter(Boolean) : [];
+    if (files.length) {
+      // One file per weight or style (CabinetGrotesk-Medium.woff2, -Bold, -Extrabold): each is its own face. The weight
+      // comes from the kit's weights list when it lines up with the files, else from the file's name.
+      files.forEach((file, i) => {
+        const ff = new FontFace(f.family, `url(${src(file)})`, { weight: String(fontWeightOf(file, files.length === (f.weights ?? []).length ? f.weights?.[i] : undefined)), style: /italic|oblique/i.test(file) ? "italic" : "normal" });
+        jobs.push(ff.load().then((x) => document.fonts.add(x)).catch(() => undefined));
+      });
+    } else if (f.file) {
       const ff = new FontFace(f.family, `url(${src(f.file)})`, { weight: "100 900", style: "normal" });
       jobs.push(ff.load().then((x) => document.fonts.add(x)).catch(() => undefined));
     } else if (f.google) {

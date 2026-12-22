@@ -53,7 +53,7 @@ const HELP = `usage:
   events.mjs review <project> skip --why "..."     the look could not run: round 1 with one open note saying why (so the build can finish)
   events.mjs review <project> normalize           bring a hand-written review.json to { round, notes: [{ id, t0, t1, shot, text, status }] }`;
 
-const STEP_SAY = { script: 'writing the storyboard', prep: 'reading the site and the storyboard', world: "building the film's world", scenes: 'writing the scenes', check: 'looking over the whole film', preview: 'rendering the preview', board: 'working on your notes', kit: 'building the kit', dailies: 'looking at the dailies', fixes: 'fixing what the look found' };
+const STEP_SAY = { script: 'writing the storyboard', prep: 'building the pieces from the site', world: "building the film's world", scenes: 'writing the scenes', check: 'looking over the whole film', preview: 'rendering the preview', board: 'working on your notes', kit: 'building the kit', dailies: 'looking at the dailies', fixes: 'fixing what the look found' };
 const ago = (ms) => { const m = Math.max(0, Math.round(ms / 1000)); return m >= 60 ? `${Math.floor(m / 60)} min ${m % 60} s` : `${m} s`; };
 /** The build step that is active now, with when it started (from logs/timing.jsonl), or null. */
 export function activeStep(project) {

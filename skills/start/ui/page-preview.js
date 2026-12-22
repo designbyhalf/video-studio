@@ -200,7 +200,12 @@ export function activityLines(events, max = 80) {
   for (const e of events) {
     if (!e.msg || quietEvent(e)) continue;
     const last = out[out.length - 1];
-    if (last && last.msg === e.msg && last.kind === e.kind) last.t = e.t; else out.push({ msg: e.msg, kind: e.kind, t: e.t });
+    // "Still writing the scenes (3 min 14 s)" is a heartbeat: it only says the work is alive. One of them is enough,
+    // and only while nothing newer has been said, so the list is what happened, not a clock.
+    const beat = /^Still /.test(e.msg);
+    if (last && last.beat) out.pop();
+    const prev = out[out.length - 1];
+    if (prev && prev.msg === e.msg && prev.kind === e.kind) prev.t = e.t; else out.push({ msg: e.msg, kind: e.kind, t: e.t, beat });
   }
   return out.slice(-max).reverse();
 }

@@ -31,7 +31,7 @@ const HELP = `usage: look.mjs <project> <${KINDS.join('|')}> [--scenes 1,2] [--p
   scenes are pre-rendered in the background; full: one still a second over the film (marks the check step); shots:
   three stills of --scenes. --plan prints what it would do (scenes, the render call, whether the bundle is reused).
   Prints "ok look: <kind>, N scenes, M stills, bundle reused|new -> out/look-<kind>.jpg".`;
-const SAY = { style: 'Claude is looking at the first frames of the film', mid: 'Claude is looking at the finished scenes', full: 'Claude is looking at the whole film, one frame a second', shots: 'Claude is looking at the shots your notes touched' };
+const SAY = { style: 'Claude is looking at the first frames of the film', mid: 'Claude is looking at the finished scenes', full: 'Claude is looking at the whole film, one frame a second', shots: 'Claude is looking again at the shots it changed' };
 
 /** The scenes a look covers: --scenes, else the finished ones (compiled or rendered on the page), else every shot
  *  whose scene file exists; style takes only the first two of them. */

@@ -24,11 +24,11 @@ test('build steps: a first build has the author\'s five steps, statuses and perc
     assert.equal(s.engine, 'remotion');
     assert.equal(s.choices.music, true);
     assert.deepEqual(s.build.steps.map((x) => x.id), ['script', 'prep', 'scenes', 'check', 'preview']);
-    assert.deepEqual(s.build.steps.map((x) => x.label), ['Storyboard', 'Reading the site', 'Scenes', "Claude's look", 'Preview']);
+    assert.deepEqual(s.build.steps.map((x) => x.label), ['Storyboard', 'Building the pieces', 'Scenes', "Claude's look", 'Preview']);
     assert.deepEqual(s.build.steps[3], { id: 'check', label: "Claude's look", status: 'pending' });
     assert.equal(s.build.kind, 'first');
     assert.equal(s.build.percent, 0);
-    assert.match(sh('build', d, 'scenes', 'active', '--n', '3', '--of', '6', '--model', 'opus').stdout, /^ok build: scenes active, first, 45%/);
+    assert.match(sh('build', d, 'scenes', 'active', '--n', '3', '--of', '6', '--model', 'opus').stdout, /^ok build: scenes active, first, 58%/);
     s = state(d);
     assert.deepEqual(s.build.steps.slice(0, 3).map((x) => x.status), ['done', 'done', 'active']);
     assert.deepEqual([s.build.steps[2].n, s.build.steps[2].of], [3, 6]);

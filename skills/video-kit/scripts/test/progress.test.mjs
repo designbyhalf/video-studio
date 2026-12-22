@@ -131,7 +131,7 @@ test('prep: starts when the script is done, ends at the first scene written or f
   try {
     buildStep(d, 'script', 'done');
     assert.deepEqual(steps(d).slice(0, 3), ['script:done', 'prep:active', 'scenes:pending']);
-    assert.match(heartbeat(d, -1), /^Still reading the site and the storyboard \(/);
+    assert.match(heartbeat(d, -1), /^Still building the pieces from the site \(/);
     buildScene(d, 1, 'reading');
     assert.equal(steps(d)[1], 'prep:active');
     write(d, 's02');
@@ -149,7 +149,7 @@ test('prep: starts when the script is done, ends at the first scene written or f
 test('builds without prep keep their weights', () => {
   const s = (ids) => ids.map((id) => ({ id, status: id === 'script' || id === 'scenes' ? 'done' : 'pending' }));
   assert.equal(percent(s(['script', 'scenes', 'check', 'preview'])), 70);
-  assert.equal(percent(s(['script', 'prep', 'scenes', 'check', 'preview'])), 62);
+  assert.equal(percent(s(['script', 'prep', 'scenes', 'check', 'preview'])), 36);
 });
 
 test('helpers wait and timing table', () => {

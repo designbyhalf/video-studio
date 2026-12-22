@@ -62,7 +62,7 @@ may use. None is an obligation.
 ## How to work
 
 1. **Report:** `node KIT/scripts/events.mjs time P worker film-author start --model opus` and
-   `node KIT/scripts/events.mjs build P prep active --model opus` (the page shows "Reading the site" until your first scene file exists).
+   `node KIT/scripts/events.mjs build P prep active --model opus` (the page shows "Building the pieces" until your first scene file exists).
 2. **Say what you are doing while no scene is being written** (the page is quiet otherwise): one plain line each time, `node KIT/scripts/events.mjs emit P build progress "Looking at the pricing section of the site"` (then "Setting up the type and colours", "Checking the first two scenes").
    **Read the storyboard as a film** (two minutes, no code): the cuts against the bar times, what carries across
    each, the one moment it builds to. Adjust the times in `shots.json` now if the cuts want other beats.
@@ -82,8 +82,9 @@ may use. None is an obligation.
    as a viewer: empty or flat stretches, tiny or crowded text, something off brand, a cut that does not join, a
    stretch that looks like a slideshow, **a frame that is empty or nearly empty at a cut (step through each cut: the
    outgoing or the incoming subject is always on screen)**, **neighbouring shots with the same composition, or a run of shots with no real
-   material in them** (compare against the storyboard). Fix what you find, then look only at what you changed
-   (`look.mjs P shots --scenes <ids>`). Two rounds of fixes at most.
+   material in them** (compare against the storyboard). Make **all** your fixes in one pass, then look once at everything you changed, together
+   (`look.mjs P shots --scenes <every id you changed>`). One more pass only if that look shows something broken. Never a
+   look per fix: the last run looked five times here and spent eight minutes on it.
 8. **Close:** write `P/review.json` as `{ "round": 1, "version": "author", "notes": [...] }` with one note per thing you
    saw and fixed (`"status": "fixed"`) or could not fix (`"status": "open"`, `"must_fix": true` if it matters), each
    with `t0`, `t1`, `shot` and one plain sentence; then `node KIT/scripts/events.mjs review P normalize`,

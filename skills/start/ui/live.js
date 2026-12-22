@@ -240,7 +240,7 @@ export async function answer(page, body) {
 // labels still come from state.json, with these as fallbacks.
 export const BUILD_STEPS = [
   { id: "script", label: "Script" },
-  { id: "prep", label: "Reading the site" },
+  { id: "prep", label: "Building the pieces" },
   { id: "scenes", label: "Scenes" },
   { id: "check", label: "Claude's look" },
   { id: "preview", label: "Preview" },
@@ -294,11 +294,11 @@ function derivedSteps(snap, events) {
  *  browser has watched a few builds and knows better (learnDuration / expectedSeconds). */
 /** The one-author build's weights (script, prep, scenes, check, preview: V5; V4 without prep); builds that still have a world step keep V3, the
  *  storyboard flow and older id sets STEP_WEIGHT below. */
-export const STEP_WEIGHT_V5 = { script: 8, prep: 10, scenes: 54, check: 14, preview: 14 };
+export const STEP_WEIGHT_V5 = { script: 8, prep: 36, scenes: 28, check: 14, preview: 14 };
 export const STEP_WEIGHT_V4 = { script: 8, scenes: 62, check: 16, preview: 14 };
 export const STEP_WEIGHT_V3 = { script: 8, world: 22, scenes: 45, check: 13, preview: 12 };
 export const STEP_WEIGHT = { script: 5, board: 10, kit: 15, scenes: 40, dailies: 8, fixes: 15, preview: 5, shots: 10, cut: 15, review: 10 };
-const STEP_SECONDS = { prep: 180, world: 150, check: 100, script: 120, board: 60, kit: 120, dailies: 60, shots: 40, scenes: 600, cut: 90, review: 90, fixes: 180, preview: 45, directions: 60, music: 20, brand: 110, scene: 150 };
+const STEP_SECONDS = { prep: 420, world: 150, check: 100, script: 120, board: 60, kit: 120, dailies: 60, shots: 40, scenes: 300, cut: 90, review: 90, fixes: 180, preview: 45, directions: 60, music: 20, brand: 110, scene: 150 };
 const store = () => { try { return typeof localStorage === "undefined" ? null : localStorage; } catch { return null; } };
 const durations = () => { try { return JSON.parse(store()?.getItem("studio-durations") || "{}") || {}; } catch { return {}; } };
 export function expectedSeconds(id) {

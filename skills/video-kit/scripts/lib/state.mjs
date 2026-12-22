@@ -16,8 +16,8 @@ export const KINDS = ['first', 'revision'];
  *  whole film), preview (the director's one render). */
 export const STEPS = [
   { id: 'script', label: 'Storyboard', w: 8 },
-  { id: 'prep', label: 'Reading the site', w: 10 },
-  { id: 'scenes', label: 'Scenes', w: 54 },
+  { id: 'prep', label: 'Building the pieces', w: 36 },
+  { id: 'scenes', label: 'Scenes', w: 28 },
   { id: 'check', label: "Claude's look", w: 14 },
   { id: 'preview', label: 'Preview', w: 14 },
 ];

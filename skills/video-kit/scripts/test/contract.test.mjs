@@ -165,7 +165,7 @@ test('contract (the author\'s build, the default): script, scenes, check, previe
     ok(go('events.mjs', 'stage', d, 'feedback'));
     assert.equal(resumePlan(d).next, 'feedback');
     const st = J(d, 'state.json');
-    assert.deepEqual(st.build.steps.map((s) => [s.id, s.label, s.status]), [['script', 'Storyboard', 'done'], ['prep', 'Reading the site', 'done'], ['scenes', 'Scenes', 'done'], ['check', "Claude's look", 'done'], ['preview', 'Preview', 'done']]);
+    assert.deepEqual(st.build.steps.map((s) => [s.id, s.label, s.status]), [['script', 'Storyboard', 'done'], ['prep', 'Building the pieces', 'done'], ['scenes', 'Scenes', 'done'], ['check', "Claude's look", 'done'], ['preview', 'Preview', 'done']]);
     assert.deepEqual(st.build.steps.find((s) => s.id === 'scenes').n, 3);
     assert.equal(st.build.percent, 100);
     assert.deepEqual(st.build.scenes.map((x) => [x.id, x.status]), [['1', 'compiled'], ['2', 'compiled'], ['3', 'compiled']]);

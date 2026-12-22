@@ -197,7 +197,7 @@ export function wordmarkOf(b: BrandApi, override?: string, fontRole?: string) {
   const text = override ?? wm?.text ?? b.name;
   const fam = wm?.font;
   // a font with its own file is registered upright (the file carries any italic shape), so no synthetic slant
-  const hasFile = !!fam && (b.raw.fonts ?? []).some((f) => f.family === fam && f.file);
+  const hasFile = !!fam && (b.raw.fonts ?? []).some((f) => f.family === fam && (f.file || ((f as { files?: string[] }).files ?? []).length));
   const family = fontRole ? b.family(fontRole) : fam ? `"${fam}", ${b.family("display")}` : b.family("display");
   return { text, family, weight: wm?.weight ?? 400, style: (hasFile ? "normal" : wm?.style ?? "normal") as "normal" | "italic" };
 }
