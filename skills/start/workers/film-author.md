@@ -118,7 +118,7 @@ writes. You review and integrate what comes back; you never hand off a scene's d
 ## Modes
 
 - **`build`** (default): the steps above.
-- **`notes`** (the user's notes, grouped by shot; you wrote this film and your context still holds it): change only
+- **`notes`** (the user's notes, grouped by shot; you wrote this film and your context still holds it): open every image a note carries (Read the picture) and do with it what the user's words say: **place it** in the shot (a screenshot, a photo, a logo of theirs they want shown) or **take it as a reference** (a look, a layout, a colour, a kind of motion to follow, never shown on screen). When the words do not say, look at the image: the brand's own material is placed, something from elsewhere is a reference only; change only
   what the notes touch, keep every text field the user edited. For each scene you change:
   `node KIT/scripts/events.mjs build P scene <id> writing --model opus` before, `check-scene.mjs` after (the page's
   bar follows it, and the render waits for it). Then `look.mjs P shots --scenes <ids>` once and fix what you see.

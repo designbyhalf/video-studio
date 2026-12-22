@@ -8,7 +8,8 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { serve, cleanImages } from "../serve.mjs";
-import { pickImages, imageRequest, shotImages, IMAGE_MAX } from "../attach.js";
+import { installDom } from "./fake-dom.mjs";
+import { pickImages, imageRequest, shotImages, shotComposer, IMAGE_MAX } from "../attach.js";
 
 const STUDIO = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "studio.mjs");
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
@@ -73,7 +74,7 @@ test("a comment with images round-trips into feedback.json and the lines Claude 
   const saved = read("answers/feedback.json").comments;
   assert.deepEqual(saved[0].images, [{ file: "uploads/image.png", name: "Screen shot.png" }]);
   assert.ok(!("images" in saved[1]));
-  const line = `  image: ${path.join(P, "public", "uploads", "image.png")} (use this image in this shot)`;
+  const line = `  image: ${path.join(P, "public", "uploads", "image.png")} (attached by the user: do with it what their words say, place it in the shot or take it as a reference)`;
   const out = await waiting;
   assert.ok(out.includes(`Use this here\n${line}\n`), out);
   assert.doesNotMatch(out, /passwd|secret|missing/);
@@ -82,20 +83,49 @@ test("a comment with images round-trips into feedback.json and the lines Claude 
   assert.equal(cleanImages(P, Array(9).fill({ file: "uploads/image.png" })).length, 4);
 });
 
-test("storyboard row: the request payload, and two sent in a row both reach Claude", async () => {
-  const a = imageRequest(2, { file: "uploads/image.png", name: "a.png" });
-  assert.deepEqual(a.body, { decision: "note", general: "Shot 2: use the image uploads/image.png in this shot", id: a.id, ts: a.ts, shot: 2, images: [{ file: "uploads/image.png", name: "a.png" }] });
-  const b = imageRequest(3, { file: "uploads/image-2.png", name: "b.png" });
+test("storyboard row: one request carries several images; default words when none are typed; both reach Claude", async () => {
+  const images = [{ file: "uploads/image.png", name: "a.png" }, { file: "uploads/image-2.png", name: "b.png" }];
+  const a = imageRequest(2, images);
+  assert.deepEqual(a.body, { decision: "note", general: "Shot 2: the user attached images for this shot", id: a.id, ts: a.ts, shot: 2, images });
+  const b = imageRequest(3, [images[1]], "  Take the colours from this  ");
+  assert.equal(b.text, "Take the colours from this");
   await answer("script", a.body);
   await answer("script", b.body);
   const list = read("answers/script-requests.json");
-  assert.deepEqual(list.map((r) => [r.text, r.shot, r.images[0].file]), [[a.text, 2, "uploads/image.png"], [b.text, 3, "uploads/image-2.png"]]);
+  assert.deepEqual(list.map((r) => [r.text, r.shot, r.images.length]), [[a.text, 2, 2], [b.text, 3, 1]]);
   const out = await wait("script");
-  for (const [r, file] of [[a, "image.png"], [b, "image-2.png"]]) {
-    assert.ok(out.includes(`Note: ${r.text}\n  image: ${path.join(P, "public", "uploads", file)} (use this image in this shot)`), out);
-  }
+  const line = (file) => `  image: ${path.join(P, "public", "uploads", file)} (attached by the user: do with it what their words say, place it in the shot or take it as a reference)`;
+  assert.ok(out.includes(`about shot 2\n\nNote: ${a.text}\n${line("image.png")}\n${line("image-2.png")}`), out);
+  assert.ok(out.includes(`about shot 3\n\nNote: ${b.text}\n${line("image-2.png")}`), out);
   const snap = await (await fetch(`${base}/api/project`)).json();
   assert.equal(snap.scriptRequests.length, 2);
-  assert.deepEqual(shotImages("2", snap.scriptRequests, [{ id: a.id, status: "working", text: a.text }]).map((x) => [x.image.file, x.status]), [["uploads/image.png", "working"]]);
+  assert.deepEqual(shotImages("2", snap.scriptRequests, [{ id: a.id, status: "working", text: a.text }]).map((x) => [x.images.length, x.status]), [[2, "working"]]);
   assert.deepEqual(shotImages(4, snap.scriptRequests), []);
+});
+
+test("row composer: nothing goes out until Send; removing every image sends nothing; one request for all", async () => {
+  installDom();
+  const real = globalThis.fetch;
+  const uploaded = [], sent = [];
+  globalThis.fetch = async (url) => { uploaded.push(url); return { ok: true, json: async () => ({ file: `public/uploads/${uploaded.length}.png` }) }; };
+  try {
+    const draft = { items: [], text: "" };
+    const { el, add } = shotComposer(2, draft, async (q) => sent.push(q.body));
+    const send = () => el.querySelectorAll(".btn").find((n) => n.textContent === "Send");
+    const file = (name) => new File(["x"], name, { type: "image/png" });
+    assert.ok(send().disabled);
+    add([file("a.png"), file("b.png")]);
+    assert.ok(!send().disabled);
+    while (draft.items.length) await el.querySelector(".img-x").click();
+    assert.ok(send().disabled);
+    await send().click();
+    assert.deepEqual([sent.length, uploaded.length], [0, 0]);
+    add(["a", "b", "c", "d"].map((n) => file(`${n}.png`)));
+    assert.equal(draft.items.length, 4);
+    await send().click();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0].images.map((i) => i.name), ["a.png", "b.png", "c.png", "d.png"]);
+    assert.deepEqual([draft.items.length, draft.text], [0, ""]);
+  } finally { globalThis.fetch = real; }
 });

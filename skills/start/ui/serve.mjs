@@ -120,7 +120,7 @@ const withImages = (projectDir, item) => {
   return clean.length ? { ...rest, images: clean } : rest;
 };
 const imageLines = (item, projectDir) => (Array.isArray(item?.images) ? item.images : [])
-  .map((i) => `  image: ${path.join(projectDir || "", "public", i.file)} (use this image in this shot)`);
+  .map((i) => `  image: ${path.join(projectDir || "", "public", i.file)} (attached by the user: do with it what their words say, place it in the shot or take it as a reference)`);
 
 /* ------------------------------------------------------------ ffmpeg / ffprobe */
 
@@ -193,7 +193,7 @@ export function summarise(page, a, snap = {}) {
       L.push("# Script edited on the build page", "", "The on-screen words as the user left them (a beat's words were one line each; a beat may now span two lines). Rebuild only the shots whose words changed:", "", "```", a.text, "```");
       if (a.previous != null) L.push("", "Before:", "", "```", a.previous, "```");
     }
-    else L.push("# Note on the build" + (a.id ? ` (script request ${a.id})` : ""));
+    else L.push("# Note on the build" + (a.id ? ` (script request ${a.id})` : "") + (a.shot != null ? `, about shot ${a.shot}` : ""));
     if (a.general?.trim()) L.push("", `Note: ${a.general.trim()}`);
     L.push(...imageLines(a, snap.projectDir));
     return L.join("\n");
@@ -810,7 +810,7 @@ export async function wait({ root, project, page, timeoutMin = 30, fresh = false
       const snapDirs = (() => { try { const d = JSON.parse(fs.readFileSync(path.join(PROJECT, "directions.json"), "utf8")); return Array.isArray(d) ? d : d.directions; } catch { return []; } })();
       // Requests sent since the last hand-over that a newer one replaced in script.json (one per attached image).
       const earlier = page !== "script" ? [] : (() => { try { return JSON.parse(fs.readFileSync(path.join(PROJECT, "answers", "script-requests.json"), "utf8")).filter((r) => r.id !== a.id && Date.parse(r.at) > asked); } catch { return []; } })();
-      const more = earlier.map((r) => "\n\n" + summarise("script", { decision: "note", id: r.id, general: r.text, images: r.images }, { projectDir: PROJECT })).join("");
+      const more = earlier.map((r) => "\n\n" + summarise("script", { decision: "note", id: r.id, general: r.text, shot: r.shot, images: r.images }, { projectDir: PROJECT })).join("");
       process.stdout.write(summarise(page, a, { directions: snapDirs, projectDir: PROJECT }) + more + `\n\nSaved: ${path.relative(root, ans)}\n`);
       process.exit(0);
     }

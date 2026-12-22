@@ -28,15 +28,15 @@ export async function uploadImage(f) {
   return { file: (await r.json()).file.replace(/^public\//, ""), name: f.name || name };
 }
 
-/** The script request a storyboard row posts: { id, ts, text, body }. */
-export function imageRequest(shot, image, now = Date.now()) {
+/** The one script request a storyboard row posts for its images and the user's words: { id, ts, text, body }. */
+export function imageRequest(shot, images, words = "", now = Date.now()) {
   const id = `s${now.toString(36)}${Math.random().toString(36).slice(2, 5)}`;
   const ts = new Date(now).toISOString();
-  const text = `Shot ${shot}: use the image ${image.file} in this shot`;
-  return { id, ts, text, body: { decision: "note", general: text, id, ts, shot, images: [image] } };
+  const text = String(words).trim() || `Shot ${shot}: the user attached images for this shot`;
+  return { id, ts, text, body: { decision: "note", general: text, id, ts, shot, images } };
 }
 
-/** The images asked for on one shot, from any mix of request lists (joined by id): [{ id, image, status, note }]. */
+/** The image requests made on one shot, from any mix of request lists (joined by id): [{ id, images, status, note }]. */
 export function shotImages(shot, ...lists) {
   const byId = new Map();
   for (const list of lists) for (const r of Array.isArray(list) ? list : []) {
@@ -44,8 +44,8 @@ export function shotImages(shot, ...lists) {
     const was = byId.get(r.id) || {};
     byId.set(r.id, { ...was, ...Object.fromEntries(Object.entries(r).filter(([, v]) => v != null)) });
   }
-  return [...byId.values()].filter((r) => String(r.shot) === String(shot) && r.images?.[0]?.file)
-    .map((r) => ({ id: r.id, image: r.images[0], status: r.status || "sent", note: r.note || "" }));
+  return [...byId.values()].filter((r) => String(r.shot) === String(shot) && r.images?.length)
+    .map((r) => ({ id: r.id, images: r.images, status: r.status || "sent", note: r.note || "" }));
 }
 
 // The pages' own keys (Space plays, Delete removes a comment) must not take over these buttons.
@@ -65,7 +65,7 @@ export function imageControl(onFiles, { cls = "tool", label = true, icon = icons
 export function imageChips(images, onRemove) {
   if (!images?.length) return null;
   return h("div", { class: "img-chips" }, ...images.map((im, i) => {
-    const src = assetUrl(`public/${im.file}`);
+    const src = im.src || assetUrl(`public/${im.file}`);
     const name = im.name || im.file;
     return h("span", { class: "img-chip" },
       h("button", { class: "img-view", type: "button", title: name, "aria-label": `Show ${name} larger`, onkeydown: keepKeys, onclick: (e) => { e.stopPropagation(); openLightbox(src, name); } }, h("img", { src, alt: "" })),
@@ -94,3 +94,53 @@ export function acceptImages(el, onFiles) {
 }
 
 export const uploadFailed = (e) => toast(String(e.message || e));
+
+const WORDS = "What should Claude do with it";
+
+/**
+ * A storyboard row's own composer. Images wait here, removable, and nothing is uploaded until Send; then one request
+ * carries them all with the user's words. `draft` ({ items: [], text: "" }) is kept by the page, so it outlives a
+ * redraw of the rows. send(request from imageRequest) posts it.
+ */
+export function shotComposer(shot, draft, send) {
+  const chips = h("div", { class: "sb-draft" });
+  const words = h("input", { class: "input", placeholder: WORDS, "aria-label": WORDS, value: draft.text });
+  const go = h("button", { class: "btn small primary", type: "button" }, "Send");
+  const line = h("div", { class: "sb-send" }, words, go);
+  const add = (files) => {
+    if (draft.sending) return;
+    const { ok, problem } = pickImages(files, draft.items.length);
+    if (problem) toast(problem);
+    for (const file of ok) draft.items.push({ file, name: file.name || "image", src: URL.createObjectURL(file) });
+    draft.redraw();
+  };
+  const control = imageControl(add, { cls: "add", icon: icons.plus });
+  const draw = () => {
+    const list = imageChips(draft.items, draft.sending ? null : (i) => { URL.revokeObjectURL(draft.items.splice(i, 1)[0].src); draft.redraw(); });
+    chips.replaceChildren(...(list ? [list] : []));
+    line.hidden = !draft.items.length;
+    go.disabled = !draft.items.length || !!draft.sending;
+    words.disabled = control.button.disabled = !!draft.sending;
+    words.value = draft.text;
+  };
+  const submit = async () => {
+    if (draft.sending || !draft.items.length) return;
+    draft.sending = true;
+    draft.redraw();
+    try {
+      for (const item of draft.items) item.image ||= await uploadImage(item.file);
+      await send(imageRequest(shot, draft.items.map((i) => i.image), draft.text));
+      for (const item of draft.items) URL.revokeObjectURL(item.src);
+      draft.items = [];
+      draft.text = "";
+    } catch (e) { uploadFailed(e); }
+    draft.sending = false;
+    draft.redraw();
+  };
+  words.addEventListener("input", () => (draft.text = words.value));
+  words.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); submit(); } });
+  go.addEventListener("click", submit);
+  draft.redraw = draw;
+  draw();
+  return { el: h("div", { class: "sb-add" }, chips, line, control.button, control.input), add };
+}
