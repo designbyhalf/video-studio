@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { vclock, scrollAt, recordArgs, clipSeconds, pickSectionClips, sectionScrollAt, setClips } from '../site-record.mjs';
+import { vclock, scrollAt, recordArgs, clipSeconds, pickSectionClips, sectionScrollAt, setClips, heroDone } from '../site-record.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { tmpDir, rm } from './helpers.mjs';
@@ -152,4 +152,27 @@ test('site-record sections: the scroll starts below the screen, ends 80 px under
     setClips(idx, new Set(['s2-problem']));
     assert.equal(JSON.parse(fs.readFileSync(idx, 'utf8'))[0].clip, 'recordings/s2-problem.mp4');
   } finally { rm(d); }
+});
+
+test('site-record hero: the normal length without a loader; with one, 1 s after it left, 6 s at most; no loader clip', () => {
+  const o = { fps: 30, seconds: 3 };
+  assert.equal(heroDone(89, o), false);
+  assert.equal(heroDone(90, o), true);
+  assert.equal(heroDone(90, { ...o, sawLoader: true }), false);
+  assert.equal(heroDone(149, { ...o, sawLoader: true, goneAt: 120 }), false);
+  assert.equal(heroDone(150, { ...o, sawLoader: true, goneAt: 120 }), true);
+  assert.equal(heroDone(180, { ...o, sawLoader: true }), true);
+  assert.deepEqual(pickSectionClips([{ id: 's0-loader', n: 0, kind: 'loader' }]), []);
+});
+
+test('vclock: a finite animation past its end is finished once, so whoever waits for it goes on', () => {
+  let done = 0;
+  const a = { ...anim(0), effect: { getComputedTiming: () => ({ endTime: 100 }) }, finish: () => { done++; } };
+  const w = fakeWindow([a]);
+  w.__vclock.step(0);
+  w.__vclock.step(50);
+  assert.equal(done, 0);
+  w.__vclock.step(60);
+  w.__vclock.step(60);
+  assert.equal(done, 1);
 });

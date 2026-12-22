@@ -23,20 +23,20 @@ test('build steps: a first build has the author\'s five steps, statuses and perc
     assert.equal(s.step, 'build');
     assert.equal(s.engine, 'remotion');
     assert.equal(s.choices.music, true);
-    assert.deepEqual(s.build.steps.map((x) => x.id), ['script', 'scenes', 'check', 'preview']);
-    assert.deepEqual(s.build.steps.map((x) => x.label), ['Storyboard', 'Scenes', "Claude's look", 'Preview']);
-    assert.deepEqual(s.build.steps[2], { id: 'check', label: "Claude's look", status: 'pending' });
+    assert.deepEqual(s.build.steps.map((x) => x.id), ['script', 'prep', 'scenes', 'check', 'preview']);
+    assert.deepEqual(s.build.steps.map((x) => x.label), ['Storyboard', 'Reading the site', 'Scenes', "Claude's look", 'Preview']);
+    assert.deepEqual(s.build.steps[3], { id: 'check', label: "Claude's look", status: 'pending' });
     assert.equal(s.build.kind, 'first');
     assert.equal(s.build.percent, 0);
-    assert.match(sh('build', d, 'scenes', 'active', '--n', '3', '--of', '6', '--model', 'opus').stdout, /^ok build: scenes active, first, 39%/);
+    assert.match(sh('build', d, 'scenes', 'active', '--n', '3', '--of', '6', '--model', 'opus').stdout, /^ok build: scenes active, first, 45%/);
     s = state(d);
-    assert.deepEqual(s.build.steps.slice(0, 2).map((x) => x.status), ['done', 'active']);
-    assert.deepEqual([s.build.steps[1].n, s.build.steps[1].of], [3, 6]);
+    assert.deepEqual(s.build.steps.slice(0, 3).map((x) => x.status), ['done', 'done', 'active']);
+    assert.deepEqual([s.build.steps[2].n, s.build.steps[2].of], [3, 6]);
     assert.equal(timing(d).find((x) => x.what === 'build' && x.id === 'scenes' && x.phase === 'start').model, 'opus', 'the step\'s model is logged');
     assert.equal(s.files.brief, 'brief.json');
     assert.ok(!Number.isNaN(Date.parse(s.updated)));
     sh('build', d, 'scenes', 'done');
-    assert.equal(state(d).build.steps[1].n, 6);
+    assert.equal(state(d).build.steps[2].n, 6);
     assert.match(sh('build', d, 'nope', 'done').stdout, /^error: step "nope"/);
     assert.match(sh('build', d, 'board', 'done').stdout, /^error: step "board" is not in this first build/, 'the storyboard flow\'s steps only with --steps');
     assert.match(sh('build', d, 'check', 'half').stdout, /^error: bad status/);
@@ -294,8 +294,8 @@ test('older builds with a world step still work; a world call on a build without
     assert.deepEqual(state(d).build.steps.map((x) => x.status), ['done', 'done', 'active', 'pending', 'pending']);
     sh('build', d, 'start');
     assert.match(sh('build', d, 'world', 'active', '--model', 'opus').stdout, /^ok build: world/);
-    assert.deepEqual(state(d).build.steps.map((x) => x.status), ['pending', 'pending', 'pending', 'pending']);
+    assert.deepEqual(state(d).build.steps.map((x) => x.status), ['pending', 'pending', 'pending', 'pending', 'pending']);
     sh('build', d, 'scene', '1', 'writing');
-    assert.deepEqual(state(d).build.steps.map((x) => x.status), ['done', 'active', 'pending', 'pending']);
+    assert.deepEqual(state(d).build.steps.map((x) => x.status), ['done', 'done', 'active', 'pending', 'pending']);
   } finally { rm(d); }
 });

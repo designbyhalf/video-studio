@@ -4,7 +4,8 @@
 // injected before any of the page's own code replaces performance.now, Date, setTimeout/setInterval and
 // requestAnimationFrame, and pauses every CSS animation and transition and seeks it by hand. The recorder then steps
 // the clock exactly 1/fps s, screenshots the frame, and repeats; ffmpeg encodes the frames.
-//   hero      the page from the moment it loads (its load animations), held on the first screen
+//   hero      the page from the moment it loads (its load animations), held on the first screen; a loader or splash
+//             makes it last until the loader is gone and 1 s more (6 s at most), and the clip gets "loader": true
 //   scroll    a slow eased scroll down the home page and a beat of rest at the end
 //   sections  up to 5 sections of the page (from site-sections.mjs: --sections <index.json>), each a 2.5 s clip of the
 //             section scrolling into view from just below the screen, so its scroll reveal plays, then a hold
@@ -22,6 +23,7 @@ import { parseArgs, readJson, writeJson, cli } from './lib/json.mjs';
 import { isMain, projectDir } from './lib/paths.mjs';
 import { run as ffrun } from './lib/ffmpeg.mjs';
 import { findChrome, openBrowser } from './site-source.mjs';
+import { loaderInPage } from './site-sections.mjs';
 import { withLock } from './lib/events.mjs';
 
 const HELP = `usage: site-record.mjs <url> [--project P] [--brand-dir DIR] [--out DIR] [--clips hero,scroll,sections,interact]
@@ -34,6 +36,7 @@ const HELP = `usage: site-record.mjs <url> [--project P] [--brand-dir DIR] [--ou
 const CLIPS = ['hero', 'scroll', 'sections', 'interact'];
 const SECTION_ORDER = ['problem', 'solution', 'process', 'features', 'proof', 'testimonials', 'pricing'];
 const SECTION_SECONDS = 2.5;
+const LOADER_CAP = 6;
 const WHAT = { hero: 'the home page as it loads, its first screen', scroll: 'a slow scroll down the home page', interact: 'one interaction on the page and its result' };
 
 /** The clock shim, injected into the page before its own scripts (also run in tests with fake globals).
@@ -59,6 +62,7 @@ export function vclock(win, startMs) {
   win.requestAnimationFrame = (fn) => { const id = ++rafSeq; rafs.set(id, fn); return id; };
   win.cancelAnimationFrame = (id) => { rafs.delete(id); };
   const seen = new WeakMap();
+  const ended = new WeakSet();
   let seeked = false;
   const seek = () => {
     const doc = win.document;
@@ -67,7 +71,12 @@ export function vclock(win, startMs) {
       // an animation already running at the first frame starts at the clock's zero (the page's load animations are
       // recorded from their start); one met later keeps the time it had; from then on each moves only with the clock
       if (!seen.has(a)) { seen.set(a, seeked ? now - (Number(a.currentTime) || 0) : 0); try { a.pause(); } catch {} }
-      try { a.currentTime = now - seen.get(a); } catch {}
+      try {
+        a.currentTime = now - seen.get(a);
+        // a paused animation never says it ended, and a loader waits for that to leave
+        const end = a.effect?.getComputedTiming?.().endTime;
+        if (!ended.has(a) && Number.isFinite(end) && now - seen.get(a) >= end && typeof a.finish === 'function') { ended.add(a); a.finish(); }
+      } catch {}
     }
     seeked = true;
   };
@@ -93,12 +102,18 @@ export function vclock(win, startMs) {
 }
 
 /** Which sections get a clip: by kind in the order problem, solution, process, features, proof, testimonials, pricing,
- *  then the others (never hero or footer); at most `max`. Returned in page order (the page is recorded top to bottom). */
+ *  then the others (never loader, hero or footer); at most `max`. Returned in page order (the page is recorded top to bottom). */
 export function pickSectionClips(list = [], max = 5) {
   const rank = (k) => { const i = SECTION_ORDER.indexOf(k); return i < 0 ? SECTION_ORDER.length : i; };
-  return list.filter((s) => s && s.kind !== 'hero' && s.kind !== 'footer' && s.id)
+  return list.filter((s) => s && !['hero', 'footer', 'loader'].includes(s.kind) && s.id)
     .map((s, i) => ({ s, i })).sort((a, b) => rank(a.s.kind) - rank(b.s.kind) || (a.s.n ?? a.i) - (b.s.n ?? b.i)).slice(0, max)
     .map((x) => x.s).sort((a, b) => (a.n ?? 0) - (b.n ?? 0));
+}
+/** Whether the hero clip is done before frame i: at its normal length when no loader was seen; with one, 1 s after the
+ *  loader left; 6 s at most. */
+export function heroDone(i, { fps, seconds, sawLoader = false, goneAt = null }) {
+  if (!sawLoader) return i >= Math.round(seconds * fps);
+  return i >= LOADER_CAP * fps || (goneAt != null && i >= goneAt + fps);
 }
 /** Scroll position at t of a section clip: rest 0.25 s with the section just below the screen, ease in and out until its
  *  top is `inset` px below the top, hold. y0 = top of the section minus the viewport height. */
@@ -149,6 +164,21 @@ export const clipSeconds = (clip, s) => (clip === 'scroll' ? s + 1 : s);
 
 const encode = (dir, file, fps) => ffrun(['-framerate', String(fps), '-i', path.join(dir, 'f-%05d.jpg'), '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', '-movflags', '+faststart', file]);
 
+const loaderState = (ev) => ev(`(${loaderInPage})()`).catch(() => ({ blocking: false, present: false }));
+/** Step the clock one second, then on while a loader is still up (8 virtual seconds in all at most); after a loader,
+ *  2 s more for the page to reveal itself. No frames kept. */
+async function passLoader(ev, step, fps) {
+  let saw = (await loaderState(ev)).blocking;
+  for (let i = 0; i < 8 * fps; i++) {
+    await ev(`window.__vclock.step(${step})`);
+    if (i % 6 !== 5) continue;
+    const l = await loaderState(ev);
+    saw ||= l.blocking;
+    if (i >= fps - 1 && !l.present) break; // gone, its exit animation too
+  }
+  if (saw) for (let i = 0; i < 2 * fps; i++) await ev(`window.__vclock.step(${step})`);
+}
+
 /** One page load, then each picked section in page order: jump to just before it, scroll it in, hold. */
 async function recordSections(b, o, deadline, tmp, made) {
   const picks = pickSectionClips(listOf(readJson(o.sectionsFile, [])), 5);
@@ -165,7 +195,7 @@ async function recordSections(b, o, deadline, tmp, made) {
   if (!(await ev('!!window.__vclock'))) throw new Error('the virtual clock did not install');
   await ev('document.fonts ? document.fonts.ready.then(() => true) : true').catch(() => {});
   const step = 1000 / o.fps;
-  for (let i = 0; i < o.fps; i++) await ev(`window.__vclock.step(${step})`);
+  await passLoader(ev, step, o.fps);
   const T = SECTION_SECONDS;
   for (const sec of picks) {
     if (Date.now() > deadline - 8000) break; // keep the clips already made
@@ -227,8 +257,8 @@ async function record(o) {
       await ev('document.fonts ? document.fonts.ready.then(() => true) : true').catch(() => {});
       const step = 1000 / o.fps;
       const T = clipSeconds(clip, o.seconds);
-      // hero starts at load; the others let the page settle first (one virtual second, no frames kept)
-      if (clip !== 'hero') for (let i = 0; i < o.fps; i++) await ev(`window.__vclock.step(${step})`);
+      // hero starts at load; the others let the page settle first (one virtual second and past any loader, no frames kept)
+      if (clip !== 'hero') await passLoader(ev, step, o.fps);
       const maxY = clip === 'scroll' ? await ev(`Math.max(0, Math.min(document.documentElement.scrollHeight - innerHeight, innerHeight * 3))`) : 0;
       let target = null;
       if (clip === 'interact') {
@@ -238,9 +268,14 @@ async function record(o) {
       const dir = path.join(tmp, clip);
       fs.mkdirSync(dir);
       const n = Math.round(T * o.fps);
-      let kept = 0;
-      for (let i = 0; i < n; i++) {
+      let kept = 0, sawLoader = false, goneAt = null;
+      for (let i = 0; clip === 'hero' ? !heroDone(i, { fps: o.fps, seconds: T, sawLoader, goneAt }) : i < n; i++) {
         if (Date.now() > deadline - 2000) break;
+        if (clip === 'hero' && goneAt == null) {
+          const l = await loaderState(ev);
+          if (l.blocking) sawLoader = true;
+          else if (sawLoader && !l.present) goneAt = i;
+        }
         const t = i / o.fps;
         if (clip === 'scroll') await ev(`window.scrollTo(0, ${scrollAt(t, T, maxY)})`);
         if (clip === 'interact' && i === Math.round(0.5 * o.fps)) {
@@ -259,7 +294,7 @@ async function record(o) {
       if (kept < o.fps) continue; // under a second is not worth a clip
       const file = path.join(tmp, `${clip}.mp4`);
       encode(dir, file, o.fps);
-      made.push({ id: clip, file: `${clip}.mp4`, what: clip === 'interact' ? `${o.interact.kind} on ${o.interact.selector}` : WHAT[clip], seconds: +(kept / o.fps).toFixed(2), fps: o.fps, size: [o.width * o.scale, o.height * o.scale], path: file });
+      made.push({ id: clip, file: `${clip}.mp4`, what: clip === 'interact' ? `${o.interact.kind} on ${o.interact.selector}` : WHAT[clip], seconds: +(kept / o.fps).toFixed(2), fps: o.fps, size: [o.width * o.scale, o.height * o.scale], ...(goneAt != null ? { loader: true } : {}), path: file });
     }
     if (!made.length) throw new Error('no clip could be recorded in the time');
     const outs = [o.out ?? (o.brandDir ? path.join(o.brandDir, 'recordings') : null), o.project ? path.join(o.project, 'public', 'recordings') : null].filter(Boolean);
@@ -286,4 +321,7 @@ if (isMain(import.meta.url)) cli(async (argv) => {
     return;
   }
   console.log(`ok site-record: ${r.made.length} clip${r.made.length === 1 ? '' : 's'} (${r.made.map((c) => `${c.id} ${c.seconds} s`).join(', ')}) -> ${r.dirs.join(', ')}`);
-}, HELP);
+}, HELP).then(() => {
+  // a Chrome helper can hold the browser's pipe for 20 s after everything is done: do not wait for it
+  setTimeout(() => process.exit(), 1500).unref();
+});

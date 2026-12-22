@@ -62,7 +62,7 @@ may use. None is an obligation.
 ## How to work
 
 1. **Report:** `node KIT/scripts/events.mjs time P worker film-author start --model opus` and
-   `node KIT/scripts/events.mjs build P scenes active --model opus`.
+   `node KIT/scripts/events.mjs build P prep active --model opus` (the page shows "Reading the site" until your first scene file exists).
 2. **Say what you are doing while no scene is being written** (the page is quiet otherwise): one plain line each time, `node KIT/scripts/events.mjs emit P build progress "Looking at the pricing section of the site"` (then "Setting up the type and colours", "Checking the first two scenes").
    **Read the storyboard as a film** (two minutes, no code): the cuts against the bar times, what carries across
    each, the one moment it builds to. Adjust the times in `shots.json` now if the cuts want other beats.

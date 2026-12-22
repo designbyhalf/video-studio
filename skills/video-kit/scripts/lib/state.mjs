@@ -11,12 +11,14 @@ export const STAGES = ['brief', 'brand', 'build', 'feedback', 'final'];
 export const STATUSES = ['pending', 'active', 'done'];
 export const KINDS = ['first', 'revision'];
 /** The build's steps in order: id, label for the page, weight in the overall percent. One author writes the film:
- *  script (the director's storyboard), scenes (n/of from the author's progress), check (the author's look at the
+ *  script (the director's storyboard), prep (the author reads it, the site's section pictures and writes its shared
+ *  files: until the first scene file), scenes (n/of from the author's progress), check (the author's look at the
  *  whole film), preview (the director's one render). */
 export const STEPS = [
   { id: 'script', label: 'Storyboard', w: 8 },
-  { id: 'scenes', label: 'Scenes', w: 62 },
-  { id: 'check', label: "Claude's look", w: 16 },
+  { id: 'prep', label: 'Reading the site', w: 10 },
+  { id: 'scenes', label: 'Scenes', w: 54 },
+  { id: 'check', label: "Claude's look", w: 14 },
   { id: 'preview', label: 'Preview', w: 14 },
 ];
 /** The optional storyboard flow (board, kit, animators, dailies; `build P start --steps ...`) and the footage-led
@@ -38,7 +40,8 @@ const ALL_STEPS = [...STEPS, ...BOARD_STEPS, ...LEGACY_STEPS];
 /** A scene's status and how far along that is. */
 export const SCENE_PCT = { pending: 0, reading: 25, writing: 70, compiled: 90, rendered: 100 };
 const REVISION = { ids: ['board', 'scenes', 'preview'], labels: { board: 'Your notes', shots: 'Your notes', cut: 'New cut', preview: 'New cut' } };
-const weight = (id) => ALL_STEPS.find((s) => s.id === id)?.w ?? 0;
+const NO_PREP_W = { scenes: 62, check: 16 }; // builds without a prep step keep the weights they had
+const weight = (id, prep) => (!prep && NO_PREP_W[id]) || (ALL_STEPS.find((s) => s.id === id)?.w ?? 0);
 const file = (project) => path.join(projectDir(project), 'state.json');
 
 export const readState = (project) => readJson(file(project), {});
@@ -54,7 +57,8 @@ const update = (project, fn) => withLock(file(project), () => { const state = re
  *  scenes' pct (reading 25, writing 70, compiled 90, rendered 100) or n/of; another active step by its `pct`
  *  (render.mjs reports it), else a tenth, so the bar moves as soon as work starts. */
 export function percent(steps, scenes = []) {
-  const total = steps.reduce((a, s) => a + weight(s.id), 0);
+  const prep = steps.some((s) => s.id === 'prep');
+  const total = steps.reduce((a, s) => a + weight(s.id, prep), 0);
   if (!total) return 0;
   const mean = scenes.length ? scenes.reduce((a, x) => a + (x.pct ?? 0), 0) / scenes.length / 100 : null;
   let got = 0;
@@ -63,7 +67,7 @@ export function percent(steps, scenes = []) {
     if (s.status === 'done') f = 1;
     else if (s.id === 'scenes' && mean != null) f = Math.min(mean, s.status === 'active' ? 1 : 0.9);
     else if (s.status === 'active') f = s.of > 0 ? Math.min(1, (s.n ?? 0) / s.of) : s.pct != null ? Math.min(1, s.pct / 100) : 0.1;
-    got += weight(s.id) * f;
+    got += weight(s.id, prep) * f;
   }
   const p = Math.round((got / total) * 100);
   return Math.max(p, steps.some((s) => s.status !== 'pending') ? 1 : 0);
@@ -110,6 +114,9 @@ export function buildStep(project, id, status, { n, of, pct, model } = {}) {
     const set = (s, to) => { if (s.status === to) return; if (to === 'active') marks.push([s.id, 'start']); else if (to === 'done') { if (s.status === 'pending') marks.push([s.id, 'start']); marks.push([s.id, 'end']); } s.status = to; if (to === 'done') delete s.pct; };
     if (status !== 'pending') for (let k = 0; k < i; k++) { set(steps[k], 'done'); if (steps[k].of != null) steps[k].n = steps[k].of; }
     set(steps[i], status);
+    // the storyboard is written: the author is reading it and the site, unless something else is already at work
+    const prep = steps.find((s) => s.id === 'prep');
+    if (id === 'script' && status === 'done' && prep?.status === 'pending' && !steps.some((s) => s.status === 'active')) set(prep, 'active');
     settle(state.build);
   });
   // the model that does a step is logged on its start (who did the work: compare cost and quality per step)
@@ -158,9 +165,11 @@ export function buildScene(project, id, status, { label, model } = {}) {
   const what = fix ? 'fix' : 'scene';
   if ((status === 'reading' && was !== 'reading') || (status === 'writing' && was !== 'reading' && was !== 'writing')) mark(project, what, id, 'start', model ? { model: String(model) } : {});
   else if (status === 'compiled' && (was === 'reading' || was === 'writing')) mark(project, what, id, 'end');
-  // the author's build: the first scene started starts the scenes step (and marks script done); older builds also end their world step
+  // the author's build: the first scene started starts the scenes step (and marks what is before it done: script, prep,
+  // an older build's world step). With a prep step, "reading" is still prep, and a scene compiled unannounced counts.
   const steps = out.build?.steps ?? [];
-  if ((status === 'reading' || status === 'writing') && !steps.some((s) => s.id === 'board' || s.id === 'kit') && steps.find((s) => s.id === 'scenes')?.status === 'pending') return buildStep(project, 'scenes', 'active', { model });
+  const seen = steps.some((s) => s.id === 'prep') ? status === 'writing' || status === 'compiled' || status === 'rendered' : status === 'reading' || status === 'writing';
+  if (seen && !steps.some((s) => s.id === 'board' || s.id === 'kit') && steps.find((s) => s.id === 'scenes')?.status === 'pending') return buildStep(project, 'scenes', 'active', { model });
   return out;
 }
 

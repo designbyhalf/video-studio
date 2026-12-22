@@ -93,8 +93,8 @@ test("a finished build is done: no active step, bar full, whatever the last even
 test("older projects without build.steps: steps are derived, nothing throws", () => {
   const none = buildProgress({ state: { step: "build" } }, []);
   // a brand-new project before the director's first build mark: the real steps, waiting (never an older set ticked off)
-  assert.deepEqual(none.steps.map((s) => s.id), ["script", "scenes", "check", "preview"]);
-  assert.deepEqual(buildProgress({ state: { step: "build" } }, [ev("look", "done", "Style brief ready")]).steps.map((s) => s.status), ["active", "pending", "pending", "pending"]);
+  assert.deepEqual(none.steps.map((s) => s.id), ["script", "prep", "scenes", "check", "preview"]);
+  assert.deepEqual(buildProgress({ state: { step: "build" } }, [ev("look", "done", "Style brief ready")]).steps.map((s) => s.status), ["active", "pending", "pending", "pending", "pending"]);
   assert.equal(none.steps[0].status, "active");
   const mid = buildProgress({ state: { step: "build" }, script: { beats: [{ id: 1, onScreen: "Hi" }] }, shots: { shots: Array(9).fill({}) }, stills: Array(4).fill({}) },
     [ev("render", "start", "Building"), ev("render", "progress", "Building scene 4 of 9")]);

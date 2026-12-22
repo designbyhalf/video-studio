@@ -9,8 +9,13 @@
 //   assets/        its images, background images and video posters
 //   notes.md       what it is, its size, ground, counts, fonts
 // and <base>/sections/index.json (the list), merged into brand.json -> sections.
+// Nothing is photographed until the page is ready: loaded, no loader/splash covering the window, two small screenshots
+// 400 ms apart alike (8 s at most). A loader that was seen and then left is film material too: s0-loader/{shot.png,
+// shot-2.png, shot-3.png} (start, middle, end) first in the index, kind "loader". A shot that is one flat colour is
+// retried twice, then kept with "blank": true.
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { parseArgs, readJson, writeJson, cli, timingFact } from './lib/json.mjs';
 import { isMain } from './lib/paths.mjs';
 import { withLock } from './lib/events.mjs';
@@ -21,6 +26,8 @@ const HELP = `usage: site-sections.mjs <url> [--project P] [--brand-dir DIR] [--
   captures the page section by section: sections/<id>/{shot.png, text.md, element.html, computed.css, styles.css,
   assets/, notes.md} and an index of { id, n, kind, heading, words, text_file, shot, source_dir, ground, size, images,
   cards, motion, clip, page }. kind: hero|problem|solution|process|features|proof|testimonials|logos|pricing|faq|cta|footer|other.
+  A loader or splash screen is waited out; when there was one it is saved first as s0-loader (kind loader, 3 stills).
+  A shot that stays one flat colour after two retries is marked "blank": true.
   With --brand-dir the folders go to DIR/refs/sections (+ index.json, merged into DIR/brand.json "sections");
   with --project also P/site-sections.json (absolute paths) and P/brand.json. With only --project: P/site/sections/.
   Adopts an earlier capture of the same page (P/site/sections or DIR/refs/sections) without opening a browser;
@@ -30,7 +37,7 @@ const HELP = `usage: site-sections.mjs <url> [--project P] [--brand-dir DIR] [--
   Budget: --budget seconds in all (default 90); what is done is kept. Prints "ok site-sections: N sections (kinds) -> dir"
   or "ok site-sections: skipped (why)".`;
 const VIEW = { width: 1440, height: 900 };
-export const KINDS = ['hero', 'problem', 'solution', 'process', 'features', 'proof', 'testimonials', 'logos', 'pricing', 'faq', 'cta', 'footer', 'other'];
+export const KINDS = ['hero', 'problem', 'solution', 'process', 'features', 'proof', 'testimonials', 'logos', 'pricing', 'faq', 'cta', 'footer', 'other', 'loader'];
 
 // ---------------------------------------------------------------- pure helpers (tested)
 
@@ -96,6 +103,7 @@ export function notesFor(e, { fonts = [], skipped = [], truncated = false, url =
     `# ${e.id}: ${e.kind}${e.heading ? `, "${e.heading}"` : ''}`,
     `A ${e.kind} section of ${url || 'the page'}${e.page && e.page !== '/' ? ` (${e.page})` : ''}, ${e.size[0]} x ${e.size[1]} px at a ${VIEW.width} px window, on ${e.ground ?? 'an unknown ground'}. ${e.words} words, ${e.images.length} saved image${e.images.length === 1 ? '' : 's'}, ${e.cards} repeated card${e.cards === 1 ? '' : 's'}${e.motion.length ? `, the site motion ${e.motion.map((m) => `\`${m}\``).join(', ')}` : ''}.${fonts.length ? ` Fonts: ${fonts.join(', ')}.` : ''}`,
     e.pinned ? `The section pins one scene while the page scrolls: shot.png is that scene${e.shots?.length > 1 ? ` (${e.shots.slice(1).map((x) => '`' + x + '`').join(', ')} are later moments of the scroll)` : ''}, not the whole scroll track.` : '',
+    e.blank ? 'Blank: shot.png is one flat colour even after two retries; do not use it as a picture of this section.' : '',
     e.unsettled ? 'Unsettled: the numbers or words on this section were still changing when it was photographed, so shot.png may not match text.md exactly.' : '',
     'Files: `shot.png` (the section as shown), `text.md`, `element.html` (nodes tagged `data-cs`), `computed.css`, `styles.css`, `assets/`.',
     truncated ? 'element.html is long: computed.css covers only its first 400 nodes.' : '',
@@ -108,6 +116,58 @@ export const isSettled = (readings, need = 3) => readings.length >= need && read
 
 /** Lines of several text.md readings joined, each line once, in the order first seen (text that fades in at some scroll positions). */
 export const unionText = (texts) => { const seen = new Set(), out = []; for (const t of texts) for (const l of String(t ?? '').split('\n')) if (l.trim() && !seen.has(l)) { seen.add(l); out.push(l); } return out.join('\n'); };
+
+/** The pixels of a PNG as Chrome writes it (8-bit RGB or RGBA, not interlaced): { width, height, channels, data }. */
+export function pngPixels(buf) {
+  let width = 0, height = 0, channels = 0;
+  const idat = [];
+  for (let p = 8; p + 8 <= buf.length;) {
+    const len = buf.readUInt32BE(p), type = buf.toString('latin1', p + 4, p + 8), d = buf.subarray(p + 8, p + 8 + len);
+    if (type === 'IHDR') {
+      width = d.readUInt32BE(0); height = d.readUInt32BE(4); channels = d[9] === 2 ? 3 : d[9] === 6 ? 4 : 0;
+      if (d[8] !== 8 || !channels || d[12]) throw new Error('pngPixels: only 8-bit RGB or RGBA, not interlaced');
+    } else if (type === 'IDAT') idat.push(d);
+    else if (type === 'IEND') break;
+    p += 12 + len;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(idat)), row = width * channels, data = Buffer.alloc(row * height);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (row + 1)], from = y * (row + 1) + 1, to = y * row;
+    for (let x = 0; x < row; x++) {
+      const a = x >= channels ? data[to + x - channels] : 0, b = y ? data[to - row + x] : 0, c = y && x >= channels ? data[to - row + x - channels] : 0;
+      let v = raw[from + x];
+      if (filter === 1) v += a; else if (filter === 2) v += b; else if (filter === 3) v += (a + b) >> 1;
+      else if (filter === 4) { const q = a + b - c, pa = Math.abs(q - a), pb = Math.abs(q - b), pc = Math.abs(q - c); v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
+      data[to + x] = v & 255;
+    }
+  }
+  return { width, height, channels, data };
+}
+/** Byte offsets of at most about `n` pixels on an even grid. */
+function gridOf({ width, height, channels }, n = 60000) {
+  const step = Math.max(1, Math.floor(Math.sqrt((width * height) / n))), out = [];
+  for (let y = step >> 1; y < height; y += step) for (let x = step >> 1; x < width; x += step) out.push((y * width + x) * channels);
+  return out;
+}
+/** True when a picture is nearly one flat colour (grain within `tol` per channel counts as flat): a failed shot. */
+export function isFlat(img, { share = 0.998, tol = 20 } = {}) {
+  const at = gridOf(img), d = img.data, bins = new Map();
+  if (!at.length) return true;
+  for (const i of at) { const k = ((d[i] >> 4) << 8) | ((d[i + 1] >> 4) << 4) | (d[i + 2] >> 4); const b = bins.get(k); if (b) b.push(i); else bins.set(k, [i]); }
+  const top = [...bins.values()].reduce((a, b) => (b.length > a.length ? b : a));
+  const mean = [0, 1, 2].map((c) => top.reduce((s, i) => s + d[i + c], 0) / top.length);
+  return at.filter((i) => mean.every((m, c) => Math.abs(d[i + c] - m) <= tol)).length / at.length >= share;
+}
+/** True when two pictures of the same size are the same or nearly so (at most `share` of the pixels moved). */
+export function framesAlike(a, b, { share = 0.01, tol = 24 } = {}) {
+  if (!a || !b || a.width !== b.width || a.height !== b.height || a.channels !== b.channels) return false;
+  const at = gridOf(a);
+  return at.filter((i) => [0, 1, 2].some((c) => Math.abs(a.data[i + c] - b.data[i + c]) > tol)).length <= at.length * share;
+}
+/** Start, middle and end of a list (fewer when it is shorter). */
+export const threeOf = (list) => (list.length ? [...new Set([0, (list.length - 1) >> 1, list.length - 1])].map((i) => list[i]) : []);
+/** A loader's words once: split-text effects hold the same line two or three times over. */
+export const onceOnly = (t) => String(t ?? '').replace(/^(.{3,}?)(?: \1)+$/, '$1');
 
 /** Order shot indexes of settled stills [{ f, legible }] (legible = words fully readable, not clipped or faded): the first is the
  *  one with most readable words (within 10% of the best, nearest `target`; when every still reads the same, the latest one, the scene
@@ -153,6 +213,35 @@ export function mergeSections(file, list) {
 
 // ---------------------------------------------------------------- in the page
 
+/** Is a loader, splash or preloader over the window? A fixed or absolute element with z-index 10 or more that covers
+ *  90% of it, takes the clicks and is not the page itself. The one found is remembered and followed: `blocking` while it
+ *  still takes clicks, `present` while it is still to be seen (an exit animation). Also used by site-record.mjs. */
+export function loaderInPage() {
+  const shown = (e) => {
+    let o = 1;
+    for (let p = e; p && p.nodeType === 1; p = p.parentElement) { const c = getComputedStyle(p); if (c.display === 'none') return false; o *= +c.opacity; }
+    if (getComputedStyle(e).visibility === 'hidden' || o <= 0.05) return false;
+    const r = e.getBoundingClientRect();
+    return (Math.min(r.right, innerWidth) - Math.max(r.left, 0)) >= innerWidth * 0.9 && (Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)) >= innerHeight * 0.9;
+  };
+  let el = window.__vsLoader;
+  if (!el || !el.isConnected || !shown(el)) {
+    el = null;
+    for (const e of document.querySelectorAll('body *')) {
+      const c = getComputedStyle(e);
+      if ((c.position !== 'fixed' && c.position !== 'absolute') || !(+c.zIndex >= 10) || c.pointerEvents === 'none') continue;
+      if (e.querySelector('main, h1 ~ section, footer') || !shown(e)) continue;
+      el = window.__vsLoader = e;
+      break;
+    }
+  }
+  if (!el) return { blocking: false, present: false, text: '', ground: null };
+  const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/;
+  let ground = null;
+  for (const e of [el, ...el.querySelectorAll('*')]) { const g = m.exec(getComputedStyle(e).backgroundColor); if (g && (g[4] === undefined || +g[4] > 0.5) && shown(e)) { ground = '#' + [g[1], g[2], g[3]].map((x) => (+x).toString(16).padStart(2, '0')).join(''); break; } }
+  return { blocking: getComputedStyle(el).pointerEvents !== 'none', present: true, text: String(el.innerText || '').replace(/\s+/g, ' ').trim(), ground };
+}
+
 // Finds the sections in page order, tags each data-vs-cand="<i>", and describes them.
 function discoverInPage(motionSel, maxN) {
   const W = innerWidth, round = (x) => Math.round(x);
@@ -179,7 +268,8 @@ function discoverInPage(motionSel, maxN) {
   list.sort((a, b) => a.g.y - b.g.y);
   list = list.filter(({ el }, i) => !list.some((o, j) => j !== i && o.el !== el && o.el.contains(el)));
   // slivers (dividers, spacers) are dropped; the rest must be tall enough
-  list = list.filter(({ el, g }) => g.h >= (el.tagName === 'FOOTER' ? 80 : 200));
+  // (a short <section> with its own heading, a contact block, is a real section)
+  list = list.filter(({ el, g }) => g.h >= (el.tagName === 'FOOTER' ? 80 : el.tagName === 'SECTION' && el.querySelector('h1, h2, h3') ? 120 : 200));
   if (list.length > maxN) { const foot = list[list.length - 1].el.tagName === 'FOOTER'; list = foot ? [...list.slice(0, maxN - 1), list[list.length - 1]] : list.slice(0, maxN); }
   const motionIds = (el) => motionSel.filter(([, sel]) => { try { return el.matches(sel) || !!el.querySelector(sel); } catch { return false; } }).map(([id]) => id);
   const hex = (s) => { const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/.exec(s); return m && (m[4] === undefined || +m[4] > 0.5) ? '#' + [m[1], m[2], m[3]].map((x) => (+x).toString(16).padStart(2, '0')).join('') : null; };
@@ -243,6 +333,61 @@ function discoverInPage(motionSel, maxN) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Wait until the page is ready to be photographed: loaded, nothing loading over it, two small screenshots 400 ms apart
+ *  alike; `cap` ms after it loaded at most. With `film`, a full screenshot of the window is kept while a loader shows.
+ *  -> { loader: null | { frames: [png], words: [..], ground } } (only a loader that left again counts). */
+async function waitReady(b, sid, ev, { deadline, cap = 8000, film = false }) {
+  const grab = async (scale) => Buffer.from((await b.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, ...VIEW, scale } }, sid)).data, 'base64');
+  const t0 = Date.now(), frames = [], words = [];
+  let loadedAt = null, prev = null, seen = false, gone = false, ground = null, unblockedAt = null;
+  for (;;) {
+    const tick = Date.now();
+    const at = await ev(`location.href === 'about:blank' ? null : { state: document.readyState, loader: (${loaderInPage})() }`).catch(() => null);
+    const l = at?.loader;
+    if (at?.state === 'complete') loadedAt ??= tick;
+    if (l?.blocking) { seen = true; gone = false; unblockedAt = null; ground ??= l.ground; } else if (l) unblockedAt ??= tick;
+    if (seen && l && !l.present) gone = true;
+    try {
+      if (l?.present && seen) {
+        const said = onceOnly(l.text);
+        if (said && !words.includes(said)) words.push(said);
+        if (film && frames.length < 30) frames.push(await grab(0.5)); // 0.5 of a 2x screen: 1440 x 900
+      }
+      if (loadedAt && l && !l.blocking) {
+        const cur = pngPixels(await grab(0.25));
+        // an exit animation: wait for the element to leave, but not for ever (a see-through layer may stay)
+        if (framesAlike(prev, cur) && (!l.present || tick - unblockedAt > 2000)) { if (seen) gone = true; break; }
+        prev = cur;
+      } else prev = null;
+    } catch {}
+    if (Date.now() - (loadedAt ?? t0) > cap || Date.now() - t0 > cap + 8000 || Date.now() > deadline - 20000) break;
+    await sleep(Math.max(50, 400 - (Date.now() - tick)));
+  }
+  if (process.env.VS_DEBUG) console.error(`ready after ${Date.now() - t0} ms, loaded at ${loadedAt && loadedAt - t0}, loader ${seen} gone ${gone}, ${frames.length} frames`);
+  // the page as it is now: a still that already looks like it shows the page, not the loader
+  const settled = seen && gone && film ? await grab(0.5).catch(() => null) : null;
+  return { loader: seen && gone ? { frames, words, ground, settled } : null };
+}
+
+/** The s0-loader folder and its index entry: 3 stills across the loader, its words. null when no still was taken. */
+function saveLoader(secDir, { frames, words, ground, settled }, { pageUrl, page }) {
+  const after = settled && pngPixels(settled);
+  const drawn = frames.map((buf) => ({ buf, px: pngPixels(buf) })).filter((f) => !isFlat(f.px));
+  const own = drawn.filter((f) => !framesAlike(f.px, after, { share: 0.08 }));
+  const telling = (own.length >= 3 ? own : drawn).map((f) => f.buf);
+  const stills = threeOf(telling);
+  if (!stills.length) return null;
+  const id = 's0-loader', rel = `sections/${id}`, dir = path.join(secDir, id);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const shots = stills.map((buf, k) => { const name = k ? `shot-${k + 1}.png` : 'shot.png'; fs.writeFileSync(path.join(dir, name), buf); return `${rel}/${name}`; });
+  const text = threeOf(words).filter((w, i, a) => i === 0 || i === a.length - 1).join('\n');
+  fs.writeFileSync(path.join(dir, 'text.md'), text + '\n');
+  fs.writeFileSync(path.join(dir, 'notes.md'), `# ${id}: loader\n\nThe loading screen of ${pageUrl}, shown before the page appears. ${shots.length} stills across it, start to end: ${shots.map((x) => `\`${path.basename(x)}\``).join(', ')}. The hero recording (site-record.mjs) has it moving.\n`);
+  return { id, n: 0, kind: 'loader', heading: (words[0] ?? '').slice(0, 120), words: wordCount(text), text_file: `${rel}/text.md`, shot: shots[0], source_dir: rel, ground: ground ?? '#ffffff',
+    size: [VIEW.width, VIEW.height], images: [], cards: 0, motion: [], clip: null, shots, page, url: pageUrl, top: 0, selector: null };
+}
+
 async function capture(url, { exe, motion, max, deadline, secDir, scheme, pageUrl, start, appendMode, page, existingIds }) {
   const b = await openBrowser(exe, deadline);
   const out = [];
@@ -253,14 +398,16 @@ async function capture(url, { exe, motion, max, deadline, secDir, scheme, pageUr
     await b.send('Page.enable', {}, sid);
     await b.send('Emulation.setDeviceMetricsOverride', { ...VIEW, deviceScaleFactor: 2, mobile: false }, sid);
     await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }, { name: 'prefers-reduced-motion', value: 'no-preference' }] }, sid).catch(() => {});
-    const loaded = b.once('Page.loadEventFired', Math.max(1000, Math.min(20000, deadline - Date.now() - 20000)));
-    await b.send('Page.navigate', { url }, sid);
-    await loaded;
     const ev = async (expr, awaitPromise = false) => {
       const r = await b.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise }, sid);
       if (r.exceptionDetails) throw new Error(`in the page: ${r.exceptionDetails.exception?.description?.split('\n')[0] ?? r.exceptionDetails.text}`);
       return r.result.value;
     };
+    const loaded = b.once('Page.loadEventFired', Math.max(1000, Math.min(20000, deadline - Date.now() - 20000)));
+    await b.send('Page.navigate', { url }, sid);
+    // watched from the first moment (a loader plays before "load"), and waited out before anything is scrolled
+    const { loader } = await waitReady(b, sid, ev, { deadline, film: !appendMode });
+    await loaded;
     // scroll slowly to the bottom once (lazy content, scroll reveals), then back to the top and let it settle
     await ev(`(async () => { for (let y = 0, k = 0; k < 40; k++) { const h = Math.min(document.documentElement.scrollHeight, 24000); if (y >= h) break; y += 500; scrollTo(0, y); await new Promise((r) => setTimeout(r, 140)); } await new Promise((r) => setTimeout(r, 400)); scrollTo(0, 3); await new Promise((r) => setTimeout(r, 200)); scrollTo(0, 0); await document.fonts?.ready; await new Promise((r) => setTimeout(r, 700)); })()`, true).catch(() => {});
     // the sweep leaves scroll-driven scenes in their "already scrolled past" state (a later section stays slid over a pinned hero):
@@ -269,7 +416,7 @@ async function capture(url, { exe, motion, max, deadline, secDir, scheme, pageUr
     await b.send('Page.reload', {}, sid).catch(() => {});
     await again.catch(() => {});
     await ev('document.fonts?.ready.then(() => 1)', true).catch(() => {});
-    await sleep(1200);
+    await waitReady(b, sid, ev, { deadline }); // the loader may play again
     const motionSel = motion.filter((m) => m.where?.selector).map((m) => [m.id, String(m.where.selector).replace(/::?(before|after|hover|focus|focus-visible|active|first-line|first-letter|placeholder|marker)\b/g, '').trim()]).filter(([, s]) => s);
     const found = await ev(`(${discoverInPage})(${JSON.stringify(motionSel)}, ${Math.max(1, max)})`);
     if (!found?.length) throw new Error('no sections found on the page');
@@ -323,6 +470,20 @@ async function capture(url, { exe, motion, max, deadline, secDir, scheme, pageUr
         }
         stills.push(...(pickStills(probes).length ? pickStills(probes) : [0.4]).map((fr) => ({ f: fr, y: ry + fr * range })));
       }
+      // a shot that is one flat colour has failed (something not yet drawn): wait and take it again, twice at most
+      let blank = false;
+      const retryFlat = async (clip, beyond) => {
+        for (let k = 0; ; k++) {
+          const i = shots.findIndex(([nm]) => nm === 'shot.png');
+          if (i < 0) return;
+          let flat = false;
+          try { flat = isFlat(pngPixels(shots[i][1])); } catch {}
+          if (!flat) return;
+          if (k === 2 || Date.now() > deadline - 6000) { blank = true; return; }
+          await sleep(1500);
+          if (await shoot('shot.png', clip, beyond)) shots[i] = shots.pop();
+        }
+      };
       if (stills.length) {
         const got = [];
         for (let k = 0; k < stills.length; k++) {
@@ -335,16 +496,22 @@ async function capture(url, { exe, motion, max, deadline, secDir, scheme, pageUr
           const ok = await shoot('x', { x: 0, y, width: VIEW.width, height: VIEW.height }, false);
           const after = await ev(`window.__vsRead(${f.idx})`).catch(() => null);
           const legible = await ev(`(() => { const el = document.querySelector('[data-vs-cand="${f.idx}"]'); let n = 0; for (const t of el.querySelectorAll('*')) { if (t.children.length || !(t.textContent || '').trim()) continue; const r = t.getBoundingClientRect(); if (r.width < 4 || r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) continue; let o = 1; for (let q = t; q && q !== document.body; q = q.parentElement) o *= +getComputedStyle(q).opacity; if (o < 0.9) continue; let okp = true; if (okp) n += (t.textContent || '').trim().split(/\\s+/).length; } return n; })()`).catch(() => 0);
-          if (ok && shots.length > n0) got.push({ f: stills[k].f, legible, buf: shots.pop()[1], read: st.read, unsettled: st.unsettled || (after ? `${after.text}|${after.anim}` !== st.sig : false) });
+          if (ok && shots.length > n0) got.push({ f: stills[k].f, y, legible, buf: shots.pop()[1], read: st.read, unsettled: st.unsettled || (after ? `${after.text}|${after.anim}` !== st.sig : false) });
         }
         const order = got.length ? orderStills(got) : [];
         order.forEach((gi, k) => { shots.push([k === 0 ? 'shot.png' : `shot-${k + 1}.png`, got[gi].buf]); });
-        if (order.length) { unsettled = got[order[0]].unsettled; reads.push(got[order[0]].read, ...order.slice(1).map((gi) => got[gi].read)); }
+        if (order.length) {
+          unsettled = got[order[0]].unsettled; reads.push(got[order[0]].read, ...order.slice(1).map((gi) => got[gi].read));
+          await scrollTo_(got[order[0]].y);
+          await retryFlat({ x: 0, y: got[order[0]].y, width: VIEW.width, height: VIEW.height }, false);
+        }
       } else {
         await scrollTo_(ry - 80);
         await sleep(150);
         const st = await settle();
-        await shoot('shot.png', { x: Math.max(0, rx), y: Math.max(0, ry), width: Math.max(1, Math.min(rw, 1440)), height: Math.max(1, Math.min(rh, 1800)) }, true);
+        const clip = { x: Math.max(0, rx), y: Math.max(0, ry), width: Math.max(1, Math.min(rw, 1440)), height: Math.max(1, Math.min(rh, 1800)) };
+        await shoot('shot.png', clip, true);
+        await retryFlat(clip, true);
         const after = await ev(`window.__vsRead(${f.idx})`).catch(() => null);
         reads.push(st.read);
         unsettled = st.unsettled || (after ? `${after.text}|${after.anim}` !== st.sig : false);
@@ -373,7 +540,7 @@ async function capture(url, { exe, motion, max, deadline, secDir, scheme, pageUr
       const rel = `sections/${id}`;
       const heading = f.heading.slice(0, 120);
       const entry = { id, n, kind, heading, words: wordCount(f.text), text_file: `${rel}/text.md`, shot: `${rel}/shot.png`, source_dir: rel, ground: f.ground,
-        size: [Math.round(rw), Math.round(rh)], images: assets.map((a) => `${rel}/${a}`), cards: f.counts.cards, motion: f.motion, clip: null, ...(f.pin ? { pinned: true } : {}), ...(shots.length > 1 || f.pin ? { shots: shots.map(([nm]) => `${rel}/${nm}`) } : {}), ...(unsettled ? { unsettled: true } : {}), page, url: pageUrl, top: Math.round(ry), selector: f.selector };
+        size: [Math.round(rw), Math.round(rh)], images: assets.map((a) => `${rel}/${a}`), cards: f.counts.cards, motion: f.motion, clip: null, ...(f.pin ? { pinned: true } : {}), ...(shots.length > 1 || f.pin ? { shots: shots.map(([nm]) => `${rel}/${nm}`) } : {}), ...(unsettled ? { unsettled: true } : {}), ...(blank ? { blank: true } : {}), page, url: pageUrl, top: Math.round(ry), selector: f.selector };
       out.push({ entry, f, dir, skipped, truncated: !!x?.truncated, idx: f.idx, dl: x ? true : false });
       n++;
     }
@@ -388,7 +555,9 @@ async function capture(url, { exe, motion, max, deadline, secDir, scheme, pageUr
       } catch (e) { o.skipped.push(`styles.css (${e.message})`); }
     }
     for (const o of out) fs.writeFileSync(path.join(o.dir, 'notes.md'), notesFor(o.entry, { fonts: o.f.fonts, skipped: o.skipped, truncated: o.truncated, url: pageUrl }));
-    return { entries: out.map((o) => o.entry), note };
+    const first0 = loader && !appendMode ? saveLoader(secDir, loader, { pageUrl, page }) : null;
+    if (first0) existingIds.add(first0.id);
+    return { entries: [...(first0 ? [first0] : []), ...out.map((o) => o.entry)], note };
   } finally { b.close(); }
 }
 
@@ -449,4 +618,7 @@ if (isMain(import.meta.url)) cli(async (argv) => {
     r = await capture(url, { exe, motion, max: Number(a.max) || 12, deadline: Date.now() + (Number(a.budget) || 90) * 1000, secDir, scheme: a.scheme === 'dark' ? 'dark' : 'light', pageUrl: url, start: nextNumber(kept), appendMode: append, page, existingIds: new Set(kept.map((e) => e.id)) });
   } catch (e) { return skip(e.message || e); }
   done([...kept, ...r.entries], '', r.note ? `; ${r.note}` : '');
-}, HELP);
+}, HELP).then(() => {
+  // a Chrome helper can hold the browser's pipe for 20 s after everything is done: do not wait for it
+  setTimeout(() => process.exit(), 1500).unref();
+});

@@ -12,7 +12,8 @@ import { corpus, density, footageLed } from './lib/board.mjs';
 
 const HELP = `usage: resume.mjs <project> [--json]
   prints "ok resume: next <step>; done <steps>; skip <work>; todo <work>; stale <workers>". Steps: brief, brand,
-  script, scenes, check, preview, feedback, revision, final, done (the storyboard flow: board, kit, dailies, fixes).`;
+  script, scenes, check, preview, feedback, revision, final, done (the storyboard flow: board, kit, dailies, fixes).
+  "prep" is listed as done once the author has written a file in custom/.`;
 
 const mtime = (f) => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
 
@@ -118,6 +119,9 @@ function authorPlan(dir, { f, has, steps, stepDone, done, skip, todo, out }) {
   const ready = shots.filter((s) => !left.includes(s.id)).map((s) => s.id);
   if (shared.length) skip.push(`shared ${shared.join(',')}`);
   if (ready.length) skip.push(`scenes ${ready.join(',')}`);
+  // prep (reading the site) is over once the author has written anything: a shared file or a scene
+  const written = (() => { try { return fs.readdirSync(path.join(custom, 'scenes')).some((n) => !n.startsWith('_') && /\.(tsx?|jsx?)$/.test(n)); } catch { return false; } })();
+  if (steps.some((s) => s.id === 'prep') && (stepDone('prep') || shared.length || written)) done.push('prep');
   if (!stepDone('scenes') && !shared.length && left.length === shots.length) { todo.push('start the author'); return out('scenes'); }
   if (!stepDone('scenes') && left.length) { todo.push(`scenes ${left.join(',')}`); return out('scenes'); }
   done.push('scenes');

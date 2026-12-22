@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { tmpDir, rm } from './helpers.mjs';
-import { sceneStatesFromFiles, syncScenesFromFiles, buildStart, buildScenes, buildScene, readState, openWork, buildStep, SETTLE_MS } from '../lib/state.mjs';
+import { sceneStatesFromFiles, syncScenesFromFiles, buildStart, buildScenes, buildScene, readState, openWork, buildStep, percent, SETTLE_MS } from '../lib/state.mjs';
+import { heartbeat } from '../events.mjs';
 import { readTiming } from '../lib/timing.mjs';
 import { cutFrames, stillFrames, stillPath, checkRenderArgs } from '../lib/render-args.mjs';
 import { emptyStill } from '../checks.mjs';
@@ -121,6 +122,34 @@ test('a still is empty when only the background is there, whatever the burned-in
   assert.equal(emptyStill(buf, { w: 14, h: 11 }), false);
   const cuts = cutFrames(video);
   assert.deepEqual(emptyCutLines(cuts, (c) => c.shot === '3' && c.frame < 200), ['empty at the cut into shot 3 (6.47 s): only the background is on screen']);
+});
+
+const steps = (d) => readState(d).build.steps.map((s) => `${s.id}:${s.status}`);
+
+test('prep: starts when the script is done, ends at the first scene written or found', () => {
+  const d = project();
+  try {
+    buildStep(d, 'script', 'done');
+    assert.deepEqual(steps(d).slice(0, 3), ['script:done', 'prep:active', 'scenes:pending']);
+    assert.match(heartbeat(d, -1), /^Still reading the site and the storyboard \(/);
+    buildScene(d, 1, 'reading');
+    assert.equal(steps(d)[1], 'prep:active');
+    write(d, 's02');
+    syncScenesFromFiles(d);
+    assert.deepEqual(steps(d).slice(1, 3), ['prep:done', 'scenes:active']);
+  } finally { rm(d); }
+  const e = project();
+  try {
+    buildStep(e, 'prep', 'active');
+    buildScene(e, 1, 'writing');
+    assert.deepEqual(steps(e).slice(1, 3), ['prep:done', 'scenes:active']);
+  } finally { rm(e); }
+});
+
+test('builds without prep keep their weights', () => {
+  const s = (ids) => ids.map((id) => ({ id, status: id === 'script' || id === 'scenes' ? 'done' : 'pending' }));
+  assert.equal(percent(s(['script', 'scenes', 'check', 'preview'])), 70);
+  assert.equal(percent(s(['script', 'prep', 'scenes', 'check', 'preview'])), 62);
 });
 
 test('helpers wait and timing table', () => {

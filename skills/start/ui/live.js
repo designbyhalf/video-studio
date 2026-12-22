@@ -235,11 +235,12 @@ export async function answer(page, body) {
 
 /* ------------------------------------------------------------ the build's named steps */
 
-// A first build: script (the storyboard), scenes, check, preview (one author builds the film). Older projects keep their own ids
+// A first build: script (the storyboard), prep (reading the site), scenes, check, preview (one author builds the film). Older projects keep their own ids
 // (shots, cut, review, fixes; board, kit, dailies) and a revision uses shots = "Your notes", cut = "New cut"; their
 // labels still come from state.json, with these as fallbacks.
 export const BUILD_STEPS = [
   { id: "script", label: "Script" },
+  { id: "prep", label: "Reading the site" },
   { id: "scenes", label: "Scenes" },
   { id: "check", label: "Claude's look" },
   { id: "preview", label: "Preview" },
@@ -291,12 +292,13 @@ function derivedSteps(snap, events) {
 
 /** The director's weights for the overall percent, and how long each step usually takes (seconds) until this
  *  browser has watched a few builds and knows better (learnDuration / expectedSeconds). */
-/** The one-author build's weights (script, scenes, check, preview); builds that still have a world step keep V3, the
+/** The one-author build's weights (script, prep, scenes, check, preview: V5; V4 without prep); builds that still have a world step keep V3, the
  *  storyboard flow and older id sets STEP_WEIGHT below. */
+export const STEP_WEIGHT_V5 = { script: 8, prep: 10, scenes: 54, check: 14, preview: 14 };
 export const STEP_WEIGHT_V4 = { script: 8, scenes: 62, check: 16, preview: 14 };
 export const STEP_WEIGHT_V3 = { script: 8, world: 22, scenes: 45, check: 13, preview: 12 };
 export const STEP_WEIGHT = { script: 5, board: 10, kit: 15, scenes: 40, dailies: 8, fixes: 15, preview: 5, shots: 10, cut: 15, review: 10 };
-const STEP_SECONDS = { world: 150, check: 100, script: 120, board: 60, kit: 120, dailies: 60, shots: 40, scenes: 600, cut: 90, review: 90, fixes: 180, preview: 45, directions: 60, music: 20, brand: 110, scene: 150 };
+const STEP_SECONDS = { prep: 180, world: 150, check: 100, script: 120, board: 60, kit: 120, dailies: 60, shots: 40, scenes: 600, cut: 90, review: 90, fixes: 180, preview: 45, directions: 60, music: 20, brand: 110, scene: 150 };
 const store = () => { try { return typeof localStorage === "undefined" ? null : localStorage; } catch { return null; } };
 const durations = () => { try { return JSON.parse(store()?.getItem("studio-durations") || "{}") || {}; } catch { return {}; } };
 export function expectedSeconds(id) {
@@ -409,7 +411,7 @@ export function buildProgress(snap, events = [], { readOnly = false } = {}) {
   // Each step's share of the bar, by the director's weights. The step under way is the active one, else the first
   // that is not done (a build that has only just started still has something moving).
   const has = (id) => steps.some((x) => x.id === id);
-  const WT = has("world") ? STEP_WEIGHT_V3 : has("check") && !has("board") && !has("kit") ? STEP_WEIGHT_V4 : STEP_WEIGHT;
+  const WT = has("world") ? STEP_WEIGHT_V3 : has("check") && !has("board") && !has("kit") ? (has("prep") ? STEP_WEIGHT_V5 : STEP_WEIGHT_V4) : STEP_WEIGHT;
   const total = steps.reduce((x, s) => x + (WT[s.id] ?? 10), 0) || 1;
   const active = steps.find((s) => s.status === "active") || steps.find((s) => s.status !== "done") || null;
   const scenes = active?.id === "scenes" || steps.some((s) => s.id === "scenes" && s.status !== "done") ? sceneList(snap, events) : [];

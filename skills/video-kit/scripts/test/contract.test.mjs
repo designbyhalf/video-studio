@@ -112,7 +112,7 @@ test('contract (the author\'s build, the default): script, scenes, check, previe
     fs.mkdirSync(path.join(d, 'answers'));
     fs.writeFileSync(path.join(d, 'answers', 'brand.json'), JSON.stringify({ approved: true, direction: 'd1' }));
     ok(go('events.mjs', 'stage', d, 'build'));
-    assert.deepEqual(J(d, 'state.json').build.steps.map((s) => s.id), ['script', 'scenes', 'check', 'preview']);
+    assert.deepEqual(J(d, 'state.json').build.steps.map((s) => s.id), ['script', 'prep', 'scenes', 'check', 'preview']);
     ok(go('events.mjs', 'build', d, 'script', 'active', '--model', 'opus'));
     ok(go('events.mjs', 'build', d, 'script', 'done'));
     let r = resumePlan(d);
@@ -165,7 +165,7 @@ test('contract (the author\'s build, the default): script, scenes, check, previe
     ok(go('events.mjs', 'stage', d, 'feedback'));
     assert.equal(resumePlan(d).next, 'feedback');
     const st = J(d, 'state.json');
-    assert.deepEqual(st.build.steps.map((s) => [s.id, s.label, s.status]), [['script', 'Storyboard', 'done'], ['scenes', 'Scenes', 'done'], ['check', "Claude's look", 'done'], ['preview', 'Preview', 'done']]);
+    assert.deepEqual(st.build.steps.map((s) => [s.id, s.label, s.status]), [['script', 'Storyboard', 'done'], ['prep', 'Reading the site', 'done'], ['scenes', 'Scenes', 'done'], ['check', "Claude's look", 'done'], ['preview', 'Preview', 'done']]);
     assert.deepEqual(st.build.steps.find((s) => s.id === 'scenes').n, 3);
     assert.equal(st.build.percent, 100);
     assert.deepEqual(st.build.scenes.map((x) => [x.id, x.status]), [['1', 'compiled'], ['2', 'compiled'], ['3', 'compiled']]);

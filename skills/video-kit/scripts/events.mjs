@@ -23,10 +23,11 @@ const HELP = `usage:
                   only moves forward (a stage behind the current one is ignored, "kept", unless --force);
                   feedback is refused until every build step is done and review.json has a round
   events.mjs build <project> start [--kind first|revision] [--steps board,scenes,preview]
-                  first: script (the storyboard), scenes, check, preview (one author writes the film). revision: board, scenes, preview
+                  first: script (the storyboard), prep (reading the site), scenes, check, preview (one author
+                  writes the film; prep starts when script is done and ends at the first scene written). revision: board, scenes, preview
                   (the optional storyboard flow's board, kit, dailies, fixes and older builds' shots, cut, review are accepted)
-  events.mjs build <project> <script|scenes|check|preview|...> <pending|active|done> [--n 3] [--of 9] [--pct 40] [--model opus]
-                  (an old "world" step on a project without it is accepted and ignored.)
+  events.mjs build <project> <script|prep|scenes|check|preview|...> <pending|active|done> [--n 3] [--of 9] [--pct 40] [--model opus]
+                  ("world" or "prep" on a project without that step is accepted and ignored.)
                   earlier steps become done; build.percent is recomputed and never runs backwards.
                   Refused (exit 1) while a scene is still being written (a start in logs/timing.jsonl without its end):
                   scenes done, check done, fixes done, dailies active, preview active|done. --force only if a worker died.
@@ -52,7 +53,7 @@ const HELP = `usage:
   events.mjs review <project> skip --why "..."     the look could not run: round 1 with one open note saying why (so the build can finish)
   events.mjs review <project> normalize           bring a hand-written review.json to { round, notes: [{ id, t0, t1, shot, text, status }] }`;
 
-const STEP_SAY = { script: 'writing the storyboard', world: "building the film's world", scenes: 'writing the scenes', check: 'looking over the whole film', preview: 'rendering the preview', board: 'working on your notes', kit: 'building the kit', dailies: 'looking at the dailies', fixes: 'fixing what the look found' };
+const STEP_SAY = { script: 'writing the storyboard', prep: 'reading the site and the storyboard', world: "building the film's world", scenes: 'writing the scenes', check: 'looking over the whole film', preview: 'rendering the preview', board: 'working on your notes', kit: 'building the kit', dailies: 'looking at the dailies', fixes: 'fixing what the look found' };
 const ago = (ms) => { const m = Math.max(0, Math.round(ms / 1000)); return m >= 60 ? `${Math.floor(m / 60)} min ${m % 60} s` : `${m} s`; };
 /** The build step that is active now, with when it started (from logs/timing.jsonl), or null. */
 export function activeStep(project) {
@@ -109,7 +110,9 @@ if (isMain(import.meta.url)) {
     } else if (cmd === 'build') {
       if (!project || !step) throw new Error('usage: events.mjs build <project> start | <step> <status>');
       let st;
-      if (step === 'world' && !(readState(project).build?.steps ?? []).some((x) => x.id === 'world')) { console.log('ok build: world (no such step any more, nothing to do)'); return; }
+      const had = readState(project).build?.steps ?? [];
+      if (step === 'world' && !had.some((x) => x.id === 'world')) { console.log('ok build: world (no such step any more, nothing to do)'); return; }
+      if (step === 'prep' && had.length && !had.some((x) => x.id === 'prep')) { console.log('ok build: prep (not a step of this build, nothing to do)'); return; }
       if (step === 'scene') {
         const [, , , id, status] = a._;
         if (!id || !status) throw new Error('usage: events.mjs build <project> scene <id> <reading|writing|compiled|rendered>');

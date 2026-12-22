@@ -3,7 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { kindFor, sectionId, pageSlug, nextNumber, wordCount, absolutize, prefixed, listOf, mergeSections, notesFor, isSettled, unionText, pickStills, orderStills } from '../site-sections.mjs';
+import zlib from 'node:zlib';
+import { kindFor, sectionId, pageSlug, nextNumber, wordCount, absolutize, prefixed, listOf, mergeSections, notesFor, isSettled, unionText, pickStills, orderStills, pngPixels, isFlat, framesAlike, threeOf, onceOnly } from '../site-sections.mjs';
 import { tmpDir, rm } from './helpers.mjs';
 
 test('kindFor: the first section is the hero, a footer is a footer, appended pages have no hero', () => {
@@ -88,4 +89,46 @@ test('orderStills: most readable words first; all equal -> the latest; the rest 
 test('notesFor: an unsettled section says so', () => {
   const e = { id: 's1-x', kind: 'other', heading: '', words: 1, images: [], cards: 0, motion: [], size: [1440, 900], unsettled: true };
   assert.match(notesFor(e), /Unsettled/);
+});
+
+/** A small RGB PNG; `paint(x, y)` -> [r, g, b]; every row uses the given PNG filter (0 none, 2 up). */
+function png(width, height, paint, filter = 0) {
+  const chunk = (type, d) => { const len = Buffer.alloc(4); len.writeUInt32BE(d.length); return Buffer.concat([len, Buffer.from(type), d, Buffer.alloc(4)]); };
+  const head = Buffer.alloc(13); head.writeUInt32BE(width, 0); head.writeUInt32BE(height, 4); head[8] = 8; head[9] = 2;
+  const px = [];
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) px.push(...paint(x, y));
+  const row = width * 3, raw = [];
+  for (let y = 0; y < height; y++) { raw.push(filter); for (let x = 0; x < row; x++) raw.push((px[y * row + x] - (filter === 2 && y ? px[(y - 1) * row + x] : 0)) & 255); }
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(Buffer.from(raw))), chunk('IEND', Buffer.alloc(0))]);
+}
+const ground = [23, 22, 21], ink = [232, 219, 160];
+
+test('pngPixels and isFlat: one colour (with grain) is flat; a line of words or a picture is not', () => {
+  const img = pngPixels(png(4, 3, (x, y) => [x * 10, y * 20, 7], 2));
+  assert.deepEqual([img.width, img.height, img.channels], [4, 3, 3]);
+  assert.deepEqual([...img.data.subarray(img.data.length - 3)], [30, 40, 7]);
+  assert.equal(isFlat(pngPixels(png(200, 120, () => ground))), true);
+  assert.equal(isFlat(pngPixels(png(200, 120, (x, y) => ground.map((v) => v + ((x * 7 + y * 13) % 9) - 4)))), true);
+  assert.equal(isFlat(pngPixels(png(200, 120, (x, y) => (y >= 55 && y < 62 && x >= 70 && x < 130 && x % 2 ? ink : ground)))), false);
+  assert.equal(isFlat(pngPixels(png(200, 120, (x) => (x > 100 ? ink : ground)))), false);
+});
+
+test('framesAlike: the same or nearly so; a moved picture or another size is not', () => {
+  const at = (from) => pngPixels(png(200, 120, (x, y) => (x >= from && x < from + 40 && y < 60 ? ink : ground)));
+  assert.equal(framesAlike(at(20), at(20)), true);
+  assert.equal(framesAlike(at(20), at(60)), false);
+  assert.equal(framesAlike(null, at(20)), false);
+  assert.equal(framesAlike(at(20), pngPixels(png(10, 10, () => ground))), false);
+});
+
+test('threeOf: start, middle and end', () => {
+  assert.deepEqual(threeOf([1, 2, 3, 4, 5, 6, 7]), [1, 4, 7]);
+  assert.deepEqual(threeOf([1, 2]), [1, 2]);
+  assert.deepEqual(threeOf([]), []);
+  assert.equal(onceOnly('pretty ambitious pretty ambitious'), 'pretty ambitious');
+  assert.equal(onceOnly('very very good'), 'very very good');
+});
+
+test('notesFor: a blank shot says so', () => {
+  assert.match(notesFor({ id: 's1-x', kind: 'hero', words: 1, images: [], cards: 0, motion: [], size: [1440, 900], blank: true }), /Blank: shot\.png/);
 });
