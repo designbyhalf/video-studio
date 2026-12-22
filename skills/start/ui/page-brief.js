@@ -12,15 +12,16 @@ export function buildBrief(data, opts = {}) {
   const prev = opts.answer?.brief || data.brief || {};
   const brands = data.brands || [];
   const what = h("textarea", { class: "textarea big", rows: 3, placeholder: "A 30 second launch video for https://your-product.com", "aria-label": "The video" }, prev.what || "");
-  const brandSel = h("select", { class: "input", "aria-label": "Brand" },
-    ...brands.map((b) => h("option", { value: b.slug }, `${b.name}${b.status === "approved" || b.status === "kit" ? "" : " (draft)"}`)),
-    h("option", { value: "__new" }, "A new brand"));
+  // Saved brands are chips (click again to unpick). The source input is for any other brand and hides while one is picked.
+  // A sent brief comes back without the saved list, so its own brand is added for the read-only view.
+  const saved = opts.readOnly && prev.brand && !brands.some((b) => b.slug === prev.brand) ? [...brands, { slug: prev.brand, name: prev.brand, status: "kit" }] : brands;
+  const brandSel = chips(saved.map((b) => [b.slug, `${b.name}${b.status === "approved" || b.status === "kit" ? "" : " (draft)"}`]),
+    { value: !prev.brand_source && saved.some((b) => b.slug === prev.brand) ? prev.brand : "" });
   const brandSrc = h("input", { class: "input", placeholder: "https://your-site.com, or a path to a PDF or brand guideline", "aria-label": "Where Claude can find the brand", value: prev.brand_source || "" });
   const brandNew = field("Where can Claude find the brand?", brandSrc, { hint: "Claude reads the colours, fonts, logo and voice from it, then shows you what it found." });
-  const syncBrand = () => (brandNew.hidden = brandSel.value !== "__new");
-  brandSel.addEventListener("change", syncBrand);
-  brandSel.value = prev.brand && brands.some((b) => b.slug === prev.brand) ? prev.brand : brands.length ? brands[0].slug : "__new";
-  if (prev.brand_source) brandSel.value = "__new";
+  const syncBrand = () => (brandNew.hidden = !!brandSel.get());
+  brandSel.addEventListener("click", syncBrand);
+  brandSrc.addEventListener("input", () => { if (brandSel.get()) brandSel.set(""); });
   syncBrand();
 
   const type = chips([["launch", "Launch"], ["feature", "Feature"], ["explainer", "Explainer"], ["reel", "Reel"], ["talking-head", "Talking head"], ["testimonial", "Testimonial"], ["teaser", "Teaser"]], { value: prev.type || "" });
@@ -66,7 +67,7 @@ export function buildBrief(data, opts = {}) {
   const touched = new Set();
   const touch = (k) => () => touched.add(k);
   what.addEventListener("input", touch("what"));
-  brandSel.addEventListener("change", touch("brand")); brandSrc.addEventListener("input", touch("brand"));
+  brandSel.addEventListener("click", touch("brand")); brandSrc.addEventListener("input", touch("brand"));
   type.addEventListener("click", touch("type")); ratio.addEventListener("click", touch("format")); ratio.addEventListener("input", touch("format"));
   length.addEventListener("click", touch("length")); voice.addEventListener("click", touch("sound"));
   footage.addEventListener("input", touch("footage")); refs.addEventListener("input", touch("references"));
@@ -81,8 +82,8 @@ export function buildBrief(data, opts = {}) {
     if (p.brand || url) fill("brand", () => {
       const b = String(p.brand || "").trim().toLowerCase();
       const hit = b && brands.find((x) => x.slug.toLowerCase() === b || String(x.name).toLowerCase() === b);
-      if (hit) brandSel.value = hit.slug;
-      else if (b || !brands.length) { brandSel.value = "__new"; brandSrc.value = String(p.brand || url); }
+      brandSel.set(hit ? hit.slug : "");
+      if (!hit) brandSrc.value = String(p.brand || url);
       syncBrand();
     });
     if (p.type) fill("type", () => type.set(String(p.type).toLowerCase()));
@@ -105,8 +106,8 @@ export function buildBrief(data, opts = {}) {
       title: what.value.trim().split("\n")[0].slice(0, 80),
       slug: slug.value.trim(),
       what: what.value.trim(),
-      brand: brandSel.value === "__new" ? "" : brandSel.value,
-      brand_source: brandSel.value === "__new" ? brandSrc.value.trim() : "",
+      brand: brandSel.get(),
+      brand_source: brandSel.get() ? "" : brandSrc.value.trim(),
       type: type.get(), ratios: ratio.get(), length: lengthV, length_s: Number(String(lengthV).match(/\d+/)?.[0]) || null,
       voice: v, captions: ["voiceover", "footage"].includes(v) ? captions.get() !== "no" : false,
       footage: footage.value.trim(), references: refs.value.trim(),
@@ -116,7 +117,7 @@ export function buildBrief(data, opts = {}) {
 
   const form = h("div", { class: "form" },
     field("The video", what, { hint: "An idea or a link. Say who it's for if it matters." }),
-    field("Brand", [brandSel]),
+    saved.length ? field("Brand", brandSel) : null,
     brandNew,
     field("Type", type),
     field("Format", ratio, { hint: "Pick more than one to get each version." }),

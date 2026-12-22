@@ -130,6 +130,7 @@ const svg = (d) => {
   return el;
 };
 export const icons = {
+  image: () => svg('<rect x="2" y="3" width="12" height="10" rx="1.5" stroke="currentColor" stroke-width="1.2"/><circle cx="5.7" cy="6.4" r="1.1" fill="currentColor"/><path d="M3 12l3.5-3.5 2 2L11 8l3 3" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>'),
   comment: () => svg('<path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>'),
   close: () => svg('<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>'),
   history: () => svg('<path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.8v2.6h2.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 5v3.2l2 1.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>'),
@@ -239,6 +240,8 @@ export function openLightbox(src, alt = "") {
     const close = h("button", { class: "lightbox-close", type: "button", "aria-label": "Close" }, icons.close());
     lightboxEl = h("dialog", { class: "lightbox", "aria-label": "Image" }, img, close);
     close.addEventListener("click", () => lightboxEl.close());
+    // The page's keys (Space, Delete) stay out while an image is open; Esc is the dialog's own.
+    lightboxEl.addEventListener("keydown", (e) => e.stopPropagation());
     lightboxEl.addEventListener("click", (e) => { if (e.target === lightboxEl) lightboxEl.close(); });
     document.body.append(lightboxEl);
   }

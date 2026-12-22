@@ -28,6 +28,7 @@ import { execFile, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createTextJobs } from "./text-edit.mjs";
 import { createBoardJobs } from "./board-edit-job.mjs";
+import { IMAGE_EXT, IMAGE_MAX, IMAGE_COUNT } from "./attach.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const PAGES = ["brief", "brand", "script", "feedback", "final"];
@@ -83,6 +84,43 @@ const fmt = (t) => {
   const m = Math.floor(t / 60), s = t - m * 60;
   return `${m}:${s.toFixed(1).padStart(4, "0")}`;
 };
+
+/* ------------------------------------------------------------ attached images */
+
+/** Does the file's start match what its extension says it is? */
+function isImage(buf, ext) {
+  const at = (i, s) => buf.subarray(i, i + s.length).toString("latin1") === s;
+  if (ext === "png") return at(0, "\x89PNG");
+  if (ext === "jpg" || ext === "jpeg") return at(0, "\xff\xd8\xff");
+  if (ext === "gif") return at(0, "GIF8");
+  if (ext === "webp") return at(0, "RIFF") && at(8, "WEBP");
+  const head = buf.toString("utf8").replace(/^\uFEFF/, "").trimStart();
+  return head.startsWith("<") && /<svg[\s>]/i.test(head);
+}
+
+/** The `images` of a comment or request, keeping only real images directly in the project's public/uploads/. */
+export function cleanImages(projectDir, list) {
+  const dir = path.join(projectDir, "public", "uploads");
+  const out = [];
+  for (const x of Array.isArray(list) ? list : []) {
+    const file = typeof x?.file === "string" ? x.file : "";
+    const base = file.match(/^uploads\/([^/\\\u0000-\u001f]+)$/)?.[1];
+    if (!base || !IMAGE_EXT.test(base)) continue;
+    const full = safeFile(path.join(dir, base), [dir]);
+    if (!full || fs.statSync(full).size > IMAGE_MAX) continue;
+    out.push({ file: `uploads/${base}`, name: String(x.name || base).replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 120) });
+    if (out.length === IMAGE_COUNT) break;
+  }
+  return out;
+}
+const withImages = (projectDir, item) => {
+  if (!item || typeof item !== "object" || !("images" in item)) return item;
+  const { images, ...rest } = item;
+  const clean = cleanImages(projectDir, images);
+  return clean.length ? { ...rest, images: clean } : rest;
+};
+const imageLines = (item, projectDir) => (Array.isArray(item?.images) ? item.images : [])
+  .map((i) => `  image: ${path.join(projectDir || "", "public", i.file)} (use this image in this shot)`);
 
 /* ------------------------------------------------------------ ffmpeg / ffprobe */
 
@@ -157,6 +195,7 @@ export function summarise(page, a, snap = {}) {
     }
     else L.push("# Note on the build" + (a.id ? ` (script request ${a.id})` : ""));
     if (a.general?.trim()) L.push("", `Note: ${a.general.trim()}`);
+    L.push(...imageLines(a, snap.projectDir));
     return L.join("\n");
   }
   if (page === "script") {
@@ -169,7 +208,7 @@ export function summarise(page, a, snap = {}) {
   }
   if (page === "feedback") {
     L.push(a.action === "final" ? `# Make the final video (${a.video || "latest preview"})` : `# Notes on ${a.video || "the preview"}`, "");
-    (a.comments || []).forEach((c, i) => L.push(`${c.n ?? i + 1}. ${c.by === "claude" ? "(Claude's note, kept by the user) " : ""}[${c.t == null ? "whole video" : c.t2 != null ? `${fmt(c.t)}-${fmt(c.t2)}` : fmt(c.t)}]${c.shot_id != null ? ` (shot ${c.shot_id}${c.shot ? `, ${c.shot}` : ""})` : c.beat ? ` (beat ${c.beat})` : ""} ${c.text}`));
+    (a.comments || []).forEach((c, i) => L.push(`${c.n ?? i + 1}. ${c.by === "claude" ? "(Claude's note, kept by the user) " : ""}[${c.t == null ? "whole video" : c.t2 != null ? `${fmt(c.t)}-${fmt(c.t2)}` : fmt(c.t)}]${c.shot_id != null ? ` (shot ${c.shot_id}${c.shot ? `, ${c.shot}` : ""})` : c.beat ? ` (beat ${c.beat})` : ""} ${c.text}`, ...imageLines(c, snap.projectDir)));
     if (a.general?.trim()) L.push("", `General: ${a.general.trim()}`);
     if (a.dismissed_claude_notes?.length) L.push("", `The user removed these of Claude's notes (don't fix them): ${a.dismissed_claude_notes.join(", ")}`);
     if (a.action === "final") L.push((a.comments || []).length ? "\nApply these small notes in the final render." : "No notes: render the final video at full quality.");
@@ -292,6 +331,8 @@ function makeSnapshotter(projectDir, root) {
       credits: readText("credits.txt") || readText("music/credits.txt"),
       answers,
       musicRequest: readJson("answers/music-request.json"),
+      // Every script request, with the shot and image a storyboard row sent.
+      scriptRequests: (() => { const r = readJson("answers/script-requests.json"); return Array.isArray(r) ? r : []; })(),
       questions: (() => { const q = readJson("answers/questions.json"); return Array.isArray(q) ? q : []; })(),
       pending,
       previews,
@@ -330,6 +371,8 @@ export function sendFile(req, res, file, { download = false } = {}) {
   const stat = fs.statSync(file);
   const type = TYPES[path.extname(file).toLowerCase()] || "application/octet-stream";
   const head = { "Cache-Control": "no-store", "Content-Type": type, "Accept-Ranges": "bytes" };
+  // An SVG opened on its own must not run its scripts as this page.
+  if (type === "image/svg+xml") head["Content-Security-Policy"] = "sandbox";
   if (download) head["Content-Disposition"] = `attachment; filename="${path.basename(file).replace(/"/g, "")}"`;
   const range = req.headers.range?.match(/bytes=(\d*)-(\d*)/);
   if (range && stat.size) {
@@ -553,17 +596,32 @@ export async function serve({ root, project, port = 4321, noOpen = false, hours 
         return json(res, { ok: true });
       }
       if (p === "/api/upload" && req.method === "POST") {
-        const OK = /\.(svg|png|jpe?g|webp|gif|pdf|ai|eps|woff2?|ttf|otf|mp4|mov|mp3|wav)$/i;
-        const name = path.basename(url.searchParams.get("name") || "").replace(/[^\w.\- ]+/g, "").trim();
-        if (!name || !OK.test(name)) { res.writeHead(400); return res.end("That file type isn't supported here."); }
+        // kind=image (an image attached to a comment or a shot): images only, smaller, and the bytes must match.
+        const image = url.searchParams.get("kind") === "image";
+        const OK = image ? IMAGE_EXT : /\.(svg|png|jpe?g|webp|gif|pdf|ai|eps|woff2?|ttf|otf|mp4|mov|mp3|wav)$/i;
+        const max = image ? IMAGE_MAX : 80 * 1024 * 1024;
+        const tooBig = () => { res.writeHead(413); res.end(`${image ? "Images" : "Files"} up to ${max >> 20} MB.`); };
+        const asked = path.basename(url.searchParams.get("name") || "").replace(/[^\w.\- ]+/g, "").trim();
+        if (!asked || !OK.test(asked)) { res.writeHead(400); return res.end("That file type isn't supported here."); }
+        // Never a dot file (the page could not read it back), and always something before the extension.
+        const ext = asked.slice(asked.lastIndexOf("."));
+        let stem = asked.slice(0, -ext.length).replace(/^[.\s]+/, "").slice(0, 80).trim() || (image ? "image" : "file");
+        if (image) stem = stem.replace(/ +/g, "-");
+        if (Number(req.headers["content-length"]) > max) { req.resume(); return tooBig(); }
         const chunks = []; let size = 0;
-        for await (const c of req) { size += c.length; if (size > 80 * 1024 * 1024) { res.writeHead(413); return res.end("Files up to 80 MB."); } chunks.push(c); }
+        for await (const c of req) { size += c.length; if (size <= max) chunks.push(c); }
+        if (size > max) return tooBig();
+        const data = Buffer.concat(chunks);
+        if (image && !isImage(data, ext.slice(1).toLowerCase())) { res.writeHead(400); return res.end("That file isn't an image of that type."); }
         const dir = path.join(PROJECT, "public", "uploads");
         await fsp.mkdir(dir, { recursive: true });
-        let file = path.join(dir, name);
-        for (let n = 2; exists(file); n++) file = path.join(dir, name.replace(/(\.[^.]+)$/, `-${n}$1`));
-        await fsp.writeFile(file, Buffer.concat(chunks));
-        return json(res, { ok: true, file: path.relative(PROJECT, file) });
+        // "wx" never writes over a file or through a link, also when two uploads of one name arrive together.
+        let file = path.join(dir, stem + ext);
+        for (let n = 2; ; n++) {
+          try { await fsp.writeFile(file, data, { flag: "wx" }); break; }
+          catch (e) { if (e.code !== "EEXIST" || n > 999) throw e; file = path.join(dir, `${stem}-${n}${ext}`); }
+        }
+        return json(res, { ok: true, file: path.relative(PROJECT, file).split(path.sep).join("/") });
       }
       if (p === "/api/board-edit" && req.method === "POST") {
         let b;
@@ -612,6 +670,9 @@ export async function serve({ root, project, port = 4321, noOpen = false, hours 
         const page = m[1];
         if (!PAGES.includes(page)) return json(res, { error: `unknown page ${page}` }, 400);
         const a = { ...JSON.parse((await body(req)) || "{}"), page, at: new Date().toISOString() };
+        // Attached images are only ever real files in public/uploads/, whatever the request says.
+        if (page === "feedback" && Array.isArray(a.comments)) a.comments = a.comments.map((c) => withImages(PROJECT, c));
+        if (page === "script" && "images" in a) a.images = cleanImages(PROJECT, a.images);
         if (page === "brief" && a.mode !== "chat" && a.brief) {
           a.brief.slug = path.basename(PROJECT);
           writeAtomic(path.join(PROJECT, "brief.json"), JSON.stringify(a.brief, null, 2));
@@ -619,7 +680,7 @@ export async function serve({ root, project, port = 4321, noOpen = false, hours 
         if (page === "feedback" && a.mode !== "chat") {
           const base = `${path.basename(a.video || "preview").replace(/\.[^.]+$/, "")}-${stamp()}`;
           writeAtomic(path.join(PROJECT, "feedback", `${base}.json`), JSON.stringify(a, null, 2));
-          writeAtomic(path.join(PROJECT, "feedback", `${base}.md`), summarise(page, a, snap) + "\n");
+          writeAtomic(path.join(PROJECT, "feedback", `${base}.md`), summarise(page, a, { ...snap, projectDir: PROJECT }) + "\n");
         }
         // Script requests ("Edit script" chat): answers/script.json holds the latest; every one is also kept in
         // answers/script-requests.json [{ id, text, ts }] so a second request never overwrites an unread first.
@@ -628,12 +689,12 @@ export async function serve({ root, project, port = 4321, noOpen = false, hours 
           const list = (() => { try { const x = JSON.parse(fs.readFileSync(f, "utf8")); return Array.isArray(x) ? x : []; } catch { return []; } })();
           a.id = String(a.id || `s${Date.now().toString(36)}`).slice(0, 40);
           a.ts = a.ts || a.at;
-          list.push({ id: a.id, text: String(a.general).trim(), ts: a.ts });
+          list.push({ id: a.id, text: String(a.general).trim(), ts: a.ts, at: a.at, ...(a.shot != null ? { shot: a.shot } : {}), ...(a.images?.length ? { images: a.images } : {}) });
           writeAtomic(f, JSON.stringify(list, null, 2));
         }
         writeAtomic(path.join(PROJECT, "answers", `${page}.json`), JSON.stringify(a, null, 2));
         const words = { brief: "You sent the brief", brand: "You approved the brand, direction and music", script: "You approved the script", feedback: a.action === "final" ? "You asked for the final video" : "You sent your notes", final: "You asked for another format" };
-        appendEvent(PROJECT, { step: page, kind: "answered", who: "user", msg: a.mode === "chat" ? "You chose to answer in chat" : (a.decision === "changes" ? "You sent changes" : words[page]) });
+        appendEvent(PROJECT, { step: page, kind: "answered", who: "user", msg: a.mode === "chat" ? "You chose to answer in chat" : (a.decision === "changes" ? "You sent changes" : page === "script" && a.images?.length ? "You added an image" : words[page]) });
         readEvents();
         snap = snapper.build(); sig = snapper.signature(); broadcast("snap", snap);
         return json(res, { ok: true });
@@ -747,7 +808,10 @@ export async function wait({ root, project, page, timeoutMin = 30, fresh = false
       try { fs.rmSync(req); } catch {}
       writeAtomic(seen, new Date().toISOString() + "\n");
       const snapDirs = (() => { try { const d = JSON.parse(fs.readFileSync(path.join(PROJECT, "directions.json"), "utf8")); return Array.isArray(d) ? d : d.directions; } catch { return []; } })();
-      process.stdout.write(summarise(page, a, { directions: snapDirs }) + `\n\nSaved: ${path.relative(root, ans)}\n`);
+      // Requests sent since the last hand-over that a newer one replaced in script.json (one per attached image).
+      const earlier = page !== "script" ? [] : (() => { try { return JSON.parse(fs.readFileSync(path.join(PROJECT, "answers", "script-requests.json"), "utf8")).filter((r) => r.id !== a.id && Date.parse(r.at) > asked); } catch { return []; } })();
+      const more = earlier.map((r) => "\n\n" + summarise("script", { decision: "note", id: r.id, general: r.text, images: r.images }, { projectDir: PROJECT })).join("");
+      process.stdout.write(summarise(page, a, { directions: snapDirs, projectDir: PROJECT }) + more + `\n\nSaved: ${path.relative(root, ans)}\n`);
       process.exit(0);
     }
     // The user asked for other music on the brand page: hand it over at once (not an approval) so the director can

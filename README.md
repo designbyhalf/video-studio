@@ -61,7 +61,8 @@ Your taste file wins over the studio's defaults. It lives in `taste/<name>.md` i
 
 ## Requirements
 
-- Claude Code.
+- The Claude Code desktop app. It also runs in a terminal, where Claude reads your site with scripts but cannot
+  browse it or search for new music; put brand files (a PDF guide, logos, screenshots) in an `Assets` folder there.
 - Node 18 or newer (22 or newer for HyperFrames).
 - macOS, Linux or Windows.
 - About 850 MB of disk space for free tools, installed by `/start` on the first run after it asks.

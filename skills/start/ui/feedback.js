@@ -1,5 +1,6 @@
 import { h, getData, submit, bar, sentScreen, fail, fmt, fileUrl, toast, toastAction, addNote, icons, segmented, $ } from "./common.js";
 import { progressPanel } from "./page-preview.js";
+import { pickImages, uploadImage, uploadFailed, imageControl, imageChips, acceptImages } from "./attach.js";
 import { textFit, creeper, railTabs, openReviewNotes, commentChip } from "./live.js";
 
 /*
@@ -56,6 +57,10 @@ export async function mountFeedback(app, data, opts = {}) {
   let activeId = null;
   let hoverId = null;
   let enterId = null;
+  // Images: those waiting in the comment box, and uploads still on their way ("new" or a comment's id -> count).
+  const draft = [];
+  const uploads = new Map();
+  const uploading = () => [...uploads.values()].some(Boolean);
   let wholeVideo = false; // the × on the time tag: this note is about the whole video, until the playhead moves // the comment just added, so it (and its pin) can animate in once
     // Every change to the comments is a step you can undo with Cmd/Ctrl+Z (and redo with Shift).
     let last = JSON.stringify(comments);
@@ -455,6 +460,37 @@ export async function mountFeedback(app, data, opts = {}) {
     for (const el of pins.children) el.classList.toggle("hover", el.dataset.id === String(id));
     for (const el of list.querySelectorAll(".comment")) el.classList.toggle("hover", el.id === `c${id}`);
   }
+  async function attach(files, id = null) {
+    const key = id ?? "new";
+    const have = id == null ? draft.length : comments.find((c) => c.id === id)?.images?.length || 0;
+    const { ok, problem } = pickImages(files, have + (uploads.get(key) || 0));
+    if (problem) toast(problem);
+    if (!ok.length) return;
+    uploads.set(key, (uploads.get(key) || 0) + ok.length);
+    syncUploads();
+    for (const f of ok) {
+      try {
+        const image = await uploadImage(f);
+        // Looked up again: the comment may have been deleted, sent or restored by Undo while this was on its way.
+        const c = id == null ? null : comments.find((x) => x.id === id);
+        if (id == null) { draft.push(image); drawDraft(); }
+        else if (c) {
+          list.querySelector(".text.editing")?.blur(); // keep what is being typed before the list redraws
+          c.images = [...(c.images || []), image];
+          save(); drawList();
+        }
+      } catch (e) { uploadFailed(e); }
+      uploads.set(key, uploads.get(key) - 1);
+      syncUploads();
+    }
+  }
+  function removeImage(id, i) {
+    const c = comments.find((x) => x.id === id);
+    if (!c?.images) return;
+    c.images = c.images.filter((_, n) => n !== i);
+    if (!c.images.length) delete c.images;
+    save(); drawList();
+  }
   function drawList() {
     syncFoot();
     comments.sort((a, b) => b.id - a.id);
@@ -496,7 +532,7 @@ export async function mountFeedback(app, data, opts = {}) {
     const sentCards = rev.active ? (rev.sent || []).map((c, i) => h("div", { class: "comment sent" }, h("div", { class: "body" },
       h("div", { class: "top" }, h("div", { class: "when" }, h("span", { class: "num" }, h("span", { class: "cap" }, String(c.n ?? i + 1))), h("span", { class: "time" }, span(c)),
         c.shot_id != null ? h("span", { class: "beat-tag", title: c.shot || "" }, `Shot ${c.shot_id}`) : null), chipEl(c, true)),
-      h("div", { class: "text" }, c.text)))) : [];
+      h("div", { class: "text" }, c.text), imageChips(c.images)))) : [];
     list.replaceChildren(
       ...qTop.map(qCard),
       ...sentCards,
@@ -519,14 +555,18 @@ export async function mountFeedback(app, data, opts = {}) {
         text.addEventListener("dblclick", (e) => { e.stopPropagation(); startEdit(); });
         text.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); stopEdit(true); } if (e.key === "Escape") stopEdit(false); });
         text.addEventListener("blur", () => text.classList.contains("editing") && stopEdit(true));
+        const add = opts.embedded ? imageControl((files) => attach(files, c.id), { label: false }) : null;
         const card = h("div", { class: `comment${c.id === enterId ? " enter" : ""}${c.id === activeId ? " active" : ""}${c.id === hoverId ? " hover" : ""}`, id: `c${c.id}` },
           h("div", { class: "body" },
           h("div", { class: "top" },
             h("div", { class: "when" }, h("span", { class: "num" }, h("span", { class: "cap" }, String(number(c)))), h("span", { class: "time" }, span(c)), c.shot_id != null ? h("span", { class: "beat-tag", title: c.shot || "" }, `Shot ${c.shot_id}${c.shot ? ` · ${c.shot.split(" “")[0]}` : ""}`) : c.beat ? h("span", { class: "beat-tag" }, `Beat ${c.beat}`) : null, chipEl(c, false)),
             h("div", { class: "tools" },
+              add?.button, add?.input,
               h("button", { class: "tool", type: "button", title: "Edit", "aria-label": "Edit comment", onclick: (e) => { e.stopPropagation(); startEdit(); } }, icons.edit()),
               h("button", { class: "tool", type: "button", title: "Delete", "aria-label": "Delete comment", onclick: (e) => { e.stopPropagation(); deleteComment(c.id); } }, icons.trash()))),
-          text));
+          text,
+          imageChips(c.images, (i) => removeImage(c.id, i))));
+        if (opts.embedded) acceptImages(card, (files) => attach(files, c.id));
         card.addEventListener("click", (e) => { if (activeId !== c.id && !e.target.closest("button, .editing")) focusComment(c.id, false); });
         card.addEventListener("mouseenter", () => setHover(c.id));
         card.addEventListener("mouseleave", () => setHover(null));
@@ -741,7 +781,7 @@ export async function mountFeedback(app, data, opts = {}) {
             h("div", { class: "top" },
               h("div", { class: "when" }, h("span", { class: "time" }, span(c))),
               h("div", { class: "tools" }, h("button", { class: "tool wide", type: "button", title: "Not fixed? Add this note to this version", onclick: (e) => { e.stopPropagation(); reAdd(c); } }, icons.again(), "Add again"))),
-            h("div", { class: "text" }, c.text)))),
+            h("div", { class: "text" }, c.text), imageChips(c.images)))),
         r.general ? h("div", { class: "comment prev" }, h("div", { class: "body" }, h("div", { class: "when" }, h("span", { class: "time" }, "Whole video")), h("div", { class: "text" }, r.general))) : null,
       ]).filter(Boolean),
     );
@@ -768,7 +808,7 @@ export async function mountFeedback(app, data, opts = {}) {
     toastAction("Comment deleted", "Undo", () => restore(undoStack, redoStack));
   }
   function reAdd(c) {
-    const copy = { id: Date.now(), t: c.t, ...(c.t2 != null ? { t2: c.t2 } : {}), text: c.text, ...place(c.t) };
+    const copy = { id: Date.now(), t: c.t, ...(c.t2 != null ? { t2: c.t2 } : {}), text: c.text, ...(c.images ? { images: [...c.images] } : {}), ...place(c.t) };
     comments.push(copy); save(); activeId = copy.id; drawPins(); setHistory(false);
   }
   function focusComment(id, scroll) {
@@ -786,7 +826,18 @@ export async function mountFeedback(app, data, opts = {}) {
   const where = h("span", { class: "at" });
   const input = h("textarea", { class: "bare", placeholder: "What should change here?", rows: 1, "aria-label": "Comment" });
   const addBtn = h("button", { class: "btn small primary", type: "button" }, "Comment");
-  const composeBox = h("div", { class: "compose-box", onclick: (e) => e.target === composeBox && input.focus() }, where, input, addBtn);
+  const draftBox = h("div", { class: "draft-images" });
+  const addImage = opts.embedded ? imageControl((files) => attach(files)) : null;
+  const composeBox = h("div", { class: "compose-box", onclick: (e) => e.target === composeBox && input.focus() }, where, input, draftBox, addImage?.button, addImage?.input, addBtn);
+  if (opts.embedded) acceptImages(composeBox, (files) => attach(files));
+  function drawDraft() {
+    const chips = imageChips(draft, (i) => { draft.splice(i, 1); drawDraft(); });
+    draftBox.replaceChildren(...(chips ? [chips] : []));
+  }
+  function syncUploads() {
+    addBtn.disabled = !!uploads.get("new");
+    syncFoot();
+  }
   // The tag says what the next comment is about: the range you dragged, else wherever the playhead is.
   // The × turns it into a note on the whole video; moving the playhead brings the time back.
   let tagText = "";
@@ -803,11 +854,13 @@ export async function mountFeedback(app, data, opts = {}) {
   }
   function add() {
     const text = input.value.trim();
-    if (!text) return input.focus();
+    if (uploads.get("new") || (!text && !draft.length)) return input.focus();
     const at = sel || (wholeVideo ? null : { t: video.currentTime });
     const c = at
       ? { id: Date.now(), t: +at.t.toFixed(2), ...(at.t2 != null ? { t2: +at.t2.toFixed(2) } : {}), text, ...place(at.t) }
       : { id: Date.now(), t: null, text };
+    if (draft.length) c.images = draft.splice(0);
+    drawDraft();
     comments.push(c);
     enterId = c.id;
     save();
@@ -852,7 +905,7 @@ export async function mountFeedback(app, data, opts = {}) {
   /* ---------- send */
   const asText = () => [
     `Feedback on ${data.video}`,
-    ...[...comments].sort((a, b) => a.id - b.id).map((c, i) => `${i + 1}. [${c.t == null ? "whole video" : c.t2 != null ? `${fmt(c.t)}-${fmt(c.t2)}` : fmt(c.t)}]${c.shot_id != null ? ` (shot ${c.shot_id})` : c.beat ? ` (beat ${c.beat})` : ""} ${c.text}`),
+    ...[...comments].sort((a, b) => a.id - b.id).map((c, i) => `${i + 1}. [${c.t == null ? "whole video" : c.t2 != null ? `${fmt(c.t)}-${fmt(c.t2)}` : fmt(c.t)}]${c.shot_id != null ? ` (shot ${c.shot_id})` : c.beat ? ` (beat ${c.beat})` : ""} ${c.text}${(c.images || []).map((x) => `\n   image: ${x.file}`).join("")}`),
   ].filter(Boolean).join("\n");
   const payload = () => ({ video: data.video, project: data.project, duration, comments: [...comments].sort((a, b) => a.id - b.id).map((c, i) => ({ ...c, n: i + 1 })), general: "" });
   const sendBtn = h("button", { class: "btn primary", type: "button" }, "Send feedback");
@@ -863,9 +916,9 @@ export async function mountFeedback(app, data, opts = {}) {
     const has = comments.length > 0;
     sendBtn.textContent = "Send notes";
     sendBtn.className = `btn${has ? " primary" : " quiet-btn"}`;
-    sendBtn.disabled = !has || rev.active;
+    sendBtn.disabled = !has || rev.active || uploading();
     finalBtn.className = `btn${has ? " quiet-btn" : " primary"}`;
-    finalBtn.disabled = rev.active;
+    finalBtn.disabled = rev.active || uploading();
   };
   const send = async (action) => {
     sendBtn.disabled = finalBtn.disabled = true;

@@ -1294,3 +1294,21 @@ a.btn.primary { color: var(--fg-inverse); }
   .sb-then { padding-left: 5rem; }
 }
 .tl-place { margin: 0 0 0.125rem; font-size: 0.8125rem; line-height: 1.125rem; }
+
+/* Attached images: in the comment box, on a comment, on a storyboard shot. */
+.img-chips { display: flex; flex-wrap: wrap; gap: 0.5rem; min-width: 0; }
+.img-chip { position: relative; display: inline-flex; }
+.img-view { appearance: none; width: 3.5rem; height: 2.5rem; padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-2); cursor: pointer; }
+.img-view:hover { border-color: var(--border-strong); }
+.img-view img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.img-x { appearance: none; position: absolute; top: -0.375rem; right: -0.375rem; width: 1.125rem; height: 1.125rem; display: grid; place-items: center; padding: 0; border: 1px solid var(--border-hover); border-radius: 999px; background: var(--bg); color: var(--fg); font-size: 0.75rem; line-height: 1; cursor: pointer; }
+.draft-images:empty, .sb-images:empty { display: none; }
+.draft-images { padding-top: 0.375rem; }
+.compose-box > .img-add { position: absolute; left: 0.5rem; bottom: 0.5rem; height: 2.25rem; padding: 0 0.5rem; }
+.compose-box.dropping, .comment.dropping, .sb-shot.dropping { outline: 1px dashed var(--border-strong); outline-offset: -1px; }
+.sb-images { display: grid; gap: 0.5rem; padding-top: 0.25rem; }
+.sb-image { display: flex; align-items: center; gap: 0.75rem; }
+.sb-image .chat-status { margin: 0; justify-content: flex-start; min-width: 0; }
+.sb-add:not([hidden]) { display: flex; }
+.sb-add .add { font-size: 0.8125rem; }
+.add:disabled { opacity: 0.5; cursor: default; }

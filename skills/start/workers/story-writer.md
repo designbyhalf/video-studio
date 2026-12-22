@@ -16,18 +16,22 @@ Paths in this file: `SKILLS` (the skills folder), `ROOT` (the user's folder) and
 
 **Length:** `brief.json` → `length_s` always wins over any default in the handbook or `video-types.md`. With no length, use the handbook's default for the video type.
 
-## Read the brand first (mode `directions`, before any direction)
+## Mode `read`: read the brand (its own worker, started at the brief, in the background)
 
-A film is only as specific as its writer's understanding of the brand. Before writing a direction:
-1. **Get the whole site.** If `P/site-sections.json` is missing and the brief has a website: `node SKILLS/video-kit/scripts/site-sections.mjs <url> --project P` (under a minute; it saves every section of the page as a picture, its text and its source). No website: use the brand folder's `refs/text/`, its images and the user's files in `P/sources/`.
+A film is only as specific as its writer's understanding of the brand. This pass looks at the whole site and writes it down; the storyboard is built on it. It never holds up the directions.
+1. **Wait for the whole site:** `P/site-sections.json` is being written by the director's capture (check every 10 seconds, up to 3 minutes; `sleep 10` between checks, nothing else). If it never arrives and the brief has a website, run `node SKILLS/video-kit/scripts/site-sections.mjs <url> --project P` yourself. No website: use the brand folder's `refs/text/`, its images and the user's files in `P/sources/` and `ROOT/Assets/`.
 2. **Look at it.** (Pictures show how it looks; **every number, name and line of copy comes from the section's `text_file`, never read off a picture**: a still can catch a counter mid-count. Where the two disagree, the text wins and you say so in the brand read.) Open every section's `shot` with Read (they are pictures; look at all of them, top to bottom, as a visitor scrolls) and read each `text_file`. Notice how the site itself tells the story: how it states the problem, what it shows as the answer, what proof it gives (numbers, customer names, testimonials, screenshots of work), and what it looks like doing it (grounds and colour changes from section to section, illustrations, photographs, product UI, cards, diagrams, type, the things that move).
-3. **Write `P/brand-read.md`** (skip steps 1 to 3 if it exists), 25 to 40 lines, plain words, no praise:
+3. **Write `P/brand-read.md`** (skip everything if it exists), 25 to 40 lines, plain words, no praise:
    - **What it is and who it is for**, in two sentences, in the brand's own terms.
    - **How the site tells it:** one line per section, in order: `s3-how-it-works (process): what it says, what it shows, what is worth filming in it` (name the concrete thing: "three numbered cards with a line drawing itself between them", "a testimonial card with a photo and a 2-line quote", "a grid of four project screenshots").
    - **Its visual vocabulary:** the grounds it uses and where they change, its shapes and illustrations, its imagery, its UI pieces, its type (which face says what), its motion (from `site_motion`: what moves and how).
    - **The world:** one paragraph answering "if this brand were a place or a medium, what is it?", from the brand itself. **The world is the brand, not one asset of it.** For one brand it is a place (a retro desktop whose windows are the product), for another a set of materials (paper shapes and a serif), for another a product's screens, for another a studio's range of work held together by a mark and a colour. Say what holds the film together AND what varies inside it (grounds, illustrations, layouts, objects). A single logo or motif repeated in every shot is not a world.
    - **What a film must not miss:** the 5 to 8 most filmable real things on the site (a section, an object, a number, a quote, a screenshot), each with its section id.
-4. `node SKILLS/video-kit/scripts/events.mjs emit P directions progress "Read the site: <n> sections"`.
+4. `node SKILLS/video-kit/scripts/events.mjs emit P brand-read done "Read the site: <n> sections"`. Timing marks as below, id `story-read`.
+
+## Mode `directions` (fast: the first direction within a minute)
+
+Write from the site's **words**, at once; do not wait for pictures. Read `P/site-text.md` (the page's text, fetched in a second by the director; if it is missing or says few words, use `P/site-sections.json` text files or the brand folder's `refs/text/` if they are there, else the brief alone) and `P/brand.json` if it has landed. If `P/brand-read.md` already exists (a saved brand), read it too. Open no pictures in this mode.
 
 **Mode `directions`:** write `P/directions.json`, exactly this shape (a JSON array of 3):
 ```json
@@ -40,16 +44,16 @@ A film is only as specific as its writer's understanding of the brand. Before wr
 ```
 - **Write the file after each direction** (an array of 1, then 2, then 3), recommended one first, so the page shows the first within a minute instead of all three at the end.
 - `id`s are `d1`, `d2`, `d3`. Exactly one has `"recommended": true`; the others `false`.
-- 3 directions that differ in **concept and hero moment**, not three wordings of one idea, and not three films about the same object. Each uses several different sections of the site (name them in `beats` in plain words: "their process cards", "the cafe case study"), so the user can see what the film will show. Each concept comes from this brand's own world as `P/brand-read.md` describes it (what the product does, its `signature_motion`, shapes, imagery, voice, a metaphor from its field), never from a template or another brand's film. Name each direction's hero moment in `hook` or `beats`.
+- 3 directions that differ in **concept and hero moment**, not three wordings of one idea, and not three films about the same object. Each uses several different parts of the site (name them in `beats` in plain words, from the page's headings: "their process steps", "the cafe case study"), so the user can see what the film will show. Each concept comes from this brand's own world (what the product does, its `signature_motion`, shapes, imagery, voice, a metaphor from its field), never from a template or another brand's film. Name each direction's hero moment in `hook` or `beats`.
 - Use real names, products and numbers from the source only. Never invent any.
-- `world`: one line on this direction's take on the brand's world (from the brand read): what holds the film together
+- `world`: one line on this direction's take on the brand's world: what holds the film together
   and what changes from shot to shot ("the product's board, the camera moving column to column"; "the sketchbook, then
   the kiln shelf, the drawn vessel becoming the fired one"; "the studio's own sections in turn: the purple hero, the
   paper process cards, the case-study screens, held together by its mark and its type").
 - `hard_change_of_place`: true only when the direction itself is built on hard cuts between places (a montage of
   locations); then a whole-picture push or wipe between places is allowed. Default false.
 
-**Mode `script`** (your prompt names the direction and where to write: `P/script.json`, or `P/drafts/script-<direction id>.json` when the director starts you before the user has picked; write only that file). **Started together with the directions** (your prompt says "the recommended direction"): wait for `P/directions.json` to hold an entry with `"recommended": true` and for `P/brand-read.md` (check every 10 seconds, up to 5 minutes; `sleep 10` between checks, nothing else), then write `P/drafts/script-<that id>.json`. This is the storyboard: aim to return within 3 minutes of that (it is written while the user is on the brand page). When writing `P/script.json` itself, start with `node SKILLS/video-kit/scripts/events.mjs build P script active --model <your model>` and end with `... build P script done`.
+**Mode `script`** (your prompt names the direction and where to write: `P/script.json`, or `P/drafts/script-<direction id>.json` when the director starts you before the user has picked; write only that file). **Started together with the directions** (your prompt says "the recommended direction"): wait for `P/directions.json` to hold an entry with `"recommended": true` and for `P/brand-read.md` from the `read` worker (check every 10 seconds, up to 6 minutes; if the brand read never arrives, do mode `read` yourself first; `sleep 10` between checks, nothing else), then write `P/drafts/script-<that id>.json`. This is the storyboard: aim to return within 3 minutes of that (it is written while the user is on the brand page). When writing `P/script.json` itself, start with `node SKILLS/video-kit/scripts/events.mjs build P script active --model <your model>` and end with `... build P script done`.
 
 **The storyboard.** Read `P/brand-read.md` and `P/site-sections.json` first (and open again the pictures of the sections you plan to use). For the direction in your prompt, write exactly this shape (schema: `SKILLS/video-kit/ARCHITECTURE.md` → "script.json"; there is no script stop: the page shows it while the video builds, and the user may edit it any time; edits arrive as `P/answers/script.json`):
 ```json
@@ -76,6 +80,7 @@ A film is only as specific as its writer's understanding of the brand. Before wr
 - `shots[].story`: one plain sentence on what happens in the shot. `visual`: the subject and what it does (the director designs the scene; do not name stock scenes). `media`: a file in `P/public/` (or one the brand kit has) or empty; never name a screenshot that doesn't exist.
 - **`world` (top level):** the brand as the film's world, from the brand read, for this direction: what holds the film together and what varies. Two or three sentences.
 - **`shots[].picture`: the storyboard frame. Every shot has one.**
+  - **An image the user gave** (a script request or a note that says "use the image uploads/<name> in this shot", or files in `P/public/uploads/`): it goes in that shot as `{ "kind": "image", "ref": "uploads/<name>", "how": ... }` and the shot is designed around it. The user's image always wins over the site's material for that shot.
   - `uses`: the real material in the shot, each `{ kind, ref, how }`. `kind` `section` (`ref`: a section id; `how`: rebuilt live from its source, or its still or clip used as footage in a device, a window, cropped or pushed), `recording` (`ref`: a clip file or id), `image` (`ref`: a file), `object` (`ref`: a `cast_candidates` id), `logo`, or `type` (words alone, in the brand's type, as the subject). Only material that exists: every `ref` is checked.
   - `frame`: a short tag you choose for the composition (`one-object-close`, `card-row`, `full-bleed-clip`, `big-number-left`, `quote-card-centre`, `split-screen`, `type-fills-frame` ...). **Two neighbouring shots never share a tag, and no tag carries the film.**
   - `layout`: one sentence, what is where, at what size. `ground`: what it sits on, from the brand's own grounds (use the site's changes of ground where it has them, so the film is not one colour unless the brand is). `moves`: what moves and how.

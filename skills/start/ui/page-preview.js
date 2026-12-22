@@ -3,7 +3,8 @@
 // activity in a narrow column of its own. The page moves on to Feedback only when state.json says the stage is
 // feedback, which is after Claude's own review and fixes.
 import { h, fileUrl, quiet, toast, icons, openLightbox, fmt, stepsBar, paintLoader } from "./common.js";
-import { running, estimate, leftText, ago, quietEvent, buildProgress, stepLabel, scriptTimeline, boardTimeline, storyboardRows, scriptText, creeper, sceneBoundary, expectedSeconds, learnDuration } from "./live.js";
+import { running, estimate, leftText, ago, quietEvent, buildProgress, stepLabel, scriptTimeline, boardTimeline, storyboardRows, scriptText, creeper, sceneBoundary, expectedSeconds, learnDuration, currentStep } from "./live.js";
+import { pickImages, uploadImage, uploadFailed, imageRequest, shotImages, imageControl, imageChips, acceptImages } from "./attach.js";
 
 export { scriptText };
 
@@ -226,7 +227,7 @@ export function lookCard(brand) {
 }
 
 /** One storyboard shot: its picture (a section still or an image, else a tile with the kind word), time, story, words, layout; then the "then:" line to the next shot. */
-function storyboardItems(r, i, more) {
+function storyboardItems(r, i, more, onImages) {
   const tile = h("span", { class: "sb-tile" }, r.tile);
   const thumb = h("span", { class: "sb-thumb", "aria-hidden": "true" }, tile);
   if (r.thumb) {
@@ -237,12 +238,17 @@ function storyboardItems(r, i, more) {
     thumb.append(img);
   }
   const range = r.start == null ? "" : `${fmt(r.start)}${r.end == null ? "" : `\u2013${fmt(r.end)}`}`;
-  const li = h("li", { class: "tl-shot sb-shot" }, thumb,
+  const add = imageControl((files) => onImages(r.shot, files, add.button), { cls: "add", icon: icons.plus });
+  const li = h("li", { class: "tl-shot sb-shot", "data-shot": String(r.shot) }, thumb,
     h("div", { class: "sb-body" },
       h("p", { class: "sb-head" }, h("span", { class: "cap", "aria-label": `Shot ${i + 1}` }, String(i + 1)), range ? h("span", { class: "tl-t mono" }, range) : null),
       r.story ? h("p", { class: "sb-story" }, r.story) : null,
       ...r.titles.map((t) => h("p", { class: "tl-words" }, t)),
-      r.layout ? h("p", { class: "sb-layout hint" }, r.layout) : null));
+      r.layout ? h("p", { class: "sb-layout hint" }, r.layout) : null,
+      h("div", { class: "sb-images" }),
+      h("div", { class: "sb-add" }, add.button, add.input)));
+  // A drop anywhere on the row; paste while its button has the focus. Not once the button is hidden (final video).
+  acceptImages(li, (files) => { if (!add.button.parentElement.hidden) onImages(r.shot, files, add.button); });
   return more && r.out ? [li, h("li", { class: "sb-then hint" }, `then: ${r.out}`)] : [li];
 }
 
@@ -267,12 +273,41 @@ export function mountPreview(el, ctx) {
   const ask = h("textarea", { class: "textarea", rows: 1, placeholder: "What should change in the script?", "aria-label": "What should change in the script?" });
   const sendAsk = h("button", { class: "btn small primary", type: "button" }, "Send");
   const chat = h("div", { class: "script-chat", id: "script-chat", hidden: true }, thread, h("div", { class: "chat-input" }, ask, sendAsk));
+  const post = async (body, r) => { await ctx.send("script", body); sentNow.push(r); draw(); };
+  // One request per image: each names its file.
+  const attachToShot = async (shot, files, button) => {
+    const { ok, problem } = pickImages(files);
+    if (problem) toast(problem);
+    if (!ok.length) return;
+    button.disabled = true;
+    for (const f of ok) {
+      try {
+        const q = imageRequest(shot, await uploadImage(f));
+        await post(q.body, { id: q.id, text: q.text, ts: q.ts, shot, images: q.body.images });
+      } catch (e) { uploadFailed(e); }
+    }
+    button.disabled = false;
+  };
+  const drawShotImages = () => {
+    const open = currentStep(snap) !== "final";
+    for (const li of timeline.querySelectorAll(".sb-shot")) {
+      li.querySelector(".sb-add").hidden = !open;
+      const items = shotImages(li.dataset.shot, snap.scriptRequests, sentNow, snap.state?.script_requests);
+      const key = JSON.stringify(items);
+      const box = li.querySelector(".sb-images");
+      if (box.dataset.key === key) continue;
+      box.dataset.key = key;
+      box.replaceChildren(...items.map((x) => h("div", { class: "sb-image" }, imageChips([x.image]),
+        h("p", { class: `chat-status is-${x.status}` }, h("span", { class: "dot", "aria-hidden": "true" }),
+          x.status === "failed" ? `Could not${x.note ? `: ${x.note}` : ""}` : x.status === "sent" ? "Image added" : STATUS[x.status] || "Image added"))));
+    }
+  };
   const submitAsk = async () => {
     const v = ask.value.trim();
     if (!v) return ask.focus();
     const r = { id: `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, text: v, ts: new Date().toISOString() };
     sendAsk.disabled = true;
-    try { await ctx.send("script", { decision: "note", general: v, id: r.id, ts: r.ts }); sentNow.push(r); ask.value = ""; draw(); thread.lastElementChild?.scrollIntoView({ block: "nearest" }); }
+    try { await post({ decision: "note", general: v, id: r.id, ts: r.ts }, r); ask.value = ""; thread.lastElementChild?.scrollIntoView({ block: "nearest" }); }
     catch (e) { toast(String(e.message || e)); }
     sendAsk.disabled = false;
     ask.focus();
@@ -339,7 +374,7 @@ export function mountPreview(el, ctx) {
     prevParas = paras.length ? paras : prevParas;
     text.textContent = current || "Claude is writing the script.";
     timeline.classList.toggle("is-storyboard", rows.length > 0);
-    if (rows.length) { timeline.replaceChildren(...rows.flatMap((r, i) => storyboardItems(r, i, i < rows.length - 1))); return; }
+    if (rows.length) { timeline.replaceChildren(...rows.flatMap((r, i) => storyboardItems(r, i, i < rows.length - 1, attachToShot))); return; }
     timeline.replaceChildren(...shots.map((s, i) => h("li", { class: "tl-shot" },
       h("span", { class: "tl-n", "aria-label": `Shot ${i + 1}` }, h("span", { class: "cap" }, String(i + 1))),
       h("div", { class: "tl-titles" }, s.place ? h("p", { class: "tl-place hint" }, s.place) : null, ...s.titles.map((t) => h("p", { class: "tl-title" },
@@ -354,6 +389,7 @@ export function mountPreview(el, ctx) {
       : "The preview opens for your notes once Claude has reviewed and fixed it.";
     panel.update(snap, events, { readOnly: ctx.readOnly });
     drawScript();
+    drawShotImages();
     const lk = JSON.stringify([snap.brand?.colors, snap.brand?.fonts, snap.brand?.motion_tokens]);
     if (lk !== lookKey) { lookKey = lk; lookBox.replaceChildren(lookCard(snap.brand) || ""); }
     const ak = `${events.length}:${events[events.length - 1]?.t}`;
